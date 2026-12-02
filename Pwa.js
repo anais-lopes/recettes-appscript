@@ -16,7 +16,7 @@ const URL_SOURCE = 'https://script.google.com/macros/s/AKfycbzB5pyVJP-tfe4X7EpJu
 // Actions autorisées par rôle.
 const ROLES_PWA = {
   lecture: ['liste', 'textes', 'photo', 'images'],
-  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer']
+  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'ajouter', 'importer', 'lirephoto']
 };
 
 // Qui fait la demande en cours (lu par le journal des modifications).
@@ -171,7 +171,10 @@ function doPost(e) {
       images: () => pwaImages_(),
       preparer: () => preparerModification(pwaId_(demande.id)),
       modifier: () => modifierRecette(pwaDonneesModif_(demande.donnees)),
-      supprimer: () => { supprimerRecette(pwaId_(demande.id)); return {}; }
+      supprimer: () => { supprimerRecette(pwaId_(demande.id)); return {}; },
+      ajouter: () => enregistrerRecette(pwaDonneesAjout_(demande.donnees)),
+      importer: () => importerRecette(String(demande.url || '')),
+      lirephoto: () => importerDepuisPhoto(String(demande.src || ''))
     };
     if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) throw new Error('Demande inconnue.');
     if (ROLES_PWA[acces.role].indexOf(demande.action) === -1) {
@@ -180,7 +183,7 @@ function doPost(e) {
 
     ACTEUR_ = acces.nom;
     const resultat = actions[demande.action]();
-    if (demande.action === 'modifier' || demande.action === 'supprimer') {
+    if (['modifier', 'supprimer', 'ajouter'].indexOf(demande.action) !== -1) {
       CacheService.getScriptCache().remove('PWA_N'); // la liste des noms est à refaire
     }
     pwaNoterUsage_(acces);
@@ -213,6 +216,22 @@ function pwaDonneesModif_(d) {
   };
 }
 
+function pwaDonneesAjout_(d) {
+  d = d || {};
+  const texte = (v) => String(v || '');
+  const p = d.photo;
+  return {
+    titre: texte(d.titre),
+    rubriques: Array.isArray(d.rubriques) ? d.rubriques.filter((r) => typeof r === 'string') : [],
+    personnes: texte(d.personnes),
+    temps: texte(d.temps),
+    ingredients: texte(d.ingredients),
+    preparation: texte(d.preparation),
+    note: texte(d.note),
+    source: texte(d.source),
+    photo: p && typeof p.src === 'string' ? { src: p.src, largeur: Number(p.largeur), hauteur: Number(p.hauteur) } : null
+  };
+}
 // ---------- Liste ----------
 function pwaListe_() {
   const donnees = listerRecettes();
