@@ -16,7 +16,7 @@ const URL_SOURCE = 'https://script.google.com/macros/s/AKfycbzB5pyVJP-tfe4X7EpJu
 // Actions autorisées par rôle.
 const ROLES_PWA = {
   lecture: ['liste', 'textes', 'photo', 'images'],
-  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'ajouter', 'importer', 'lirephoto']
+  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'ajouter', 'importer', 'lirephoto', 'favori']
 };
 
 // Qui fait la demande en cours (lu par le journal des modifications).
