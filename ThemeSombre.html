@@ -1,0 +1,165 @@
+<style>
+  /* Mode sombre. À inclure APRÈS tous les autres styles, dans le <head>.
+     Le même fichier sert à l'appli Apps Script et à la PWA.
+     Le script ci-dessous pose data-theme="dark" ou "light" sur <html>. */
+  :root { color-scheme: light; }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --fond: #17110D;
+    --texte: #F1E6D8;
+    --carte: #221A14;
+    --champ: #2A2018;       /* champs, menus, bulles */
+    --ligne: #45362B;
+    --beige: #2F241C;
+    --peche: #3C2B21;
+    --brun: #F2B596;
+    --rouille: #E8905F;     /* texte et traits d'accent */
+    --accent-fond: #B4501F; /* fond des boutons principaux (texte blanc lisible) */
+
+    /* Variables de Maquette.html */
+    --olive: #262A1B; --terre: #E8905F; --creme: #17110D; --sable: #2F271D; --rose: #3C2B21;
+    /* Variables de Theme.html */
+    --vert: #C6D3B6; --sauge: #46503C;
+  }
+
+  :root[data-theme="dark"],
+  :root[data-theme="dark"] body { background: var(--fond); color: var(--texte); }
+
+  /* ---------- Boutons ---------- */
+  :root[data-theme="dark"] .principal { background: var(--accent-fond); color: #fff; }
+  :root[data-theme="dark"] .bouton.actif { background: var(--texte); color: var(--fond); }
+  :root[data-theme="dark"] .lien-nav.actif { background: var(--accent-fond); color: #fff; }
+  :root[data-theme="dark"] .etapes li::before { background: var(--accent-fond); color: #fff; }
+  :root[data-theme="dark"] .danger-plein { background: #B3261E; color: #fff; }
+  :root[data-theme="dark"] .menu .danger { color: #FF8A80; }
+
+  /* ---------- Barre du haut, recherche, tuiles ---------- */
+  :root[data-theme="dark"] .entete-site { background: var(--carte); border-bottom-color: var(--ligne); box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  :root[data-theme="dark"] #recherche { background: var(--beige); }
+  :root[data-theme="dark"] #recherche:focus { background: var(--champ); }
+  :root[data-theme="dark"] input::placeholder,
+  :root[data-theme="dark"] textarea::placeholder { color: #8F7F72; }
+  :root[data-theme="dark"] .tuile.actif { background: var(--champ); }
+
+  /* ---------- Cartes et photos ---------- */
+  :root[data-theme="dark"] .cartes .carte { border-color: var(--ligne); box-shadow: 0 3px 12px rgba(0,0,0,.4); }
+  :root[data-theme="dark"] .photo { background: #3A2E24; }
+  :root[data-theme="dark"] .pastille-favori { background: rgba(34,26,20,.92); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+
+  /* ---------- Menus, champs, fenêtres ---------- */
+  :root[data-theme="dark"] .menu,
+  :root[data-theme="dark"] .journal-bulle,
+  :root[data-theme="dark"] label input,
+  :root[data-theme="dark"] label textarea,
+  :root[data-theme="dark"] label select,
+  :root[data-theme="dark"] .mq-minuteur-saisie input { background: var(--champ); color: var(--texte); }
+  :root[data-theme="dark"] .menu,
+  :root[data-theme="dark"] .journal-bulle { box-shadow: 0 12px 30px rgba(0,0,0,.6); }
+  :root[data-theme="dark"] dialog { background: var(--carte); color: var(--texte); }
+  :root[data-theme="dark"] dialog::backdrop { background: rgba(0,0,0,.65); }
+  :root[data-theme="dark"] .journal-avant { color: #A8978A; }
+
+  /* ---------- Minuteurs ---------- */
+  :root[data-theme="dark"] .instrument { background: var(--champ); }
+  :root[data-theme="dark"] .instrument[data-etat="sonne"] { background: var(--peche); }
+  :root[data-theme="dark"] .cadran::before { background: var(--champ); }
+  :root[data-theme="dark"] .instruments:empty::before { color: #A8978A; }
+
+  /* ---------- Bouton de bascule ---------- */
+  #btn-theme { white-space: nowrap; }
+  #btn-theme.theme-flottant { position: fixed; right: 12px; bottom: 12px; z-index: 50; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+</style>
+
+<script>
+  // ---------- Thème : Auto (suit l'appareil), Clair, Sombre ----------
+  (function () {
+    const CLE = 'modeTheme';
+    const MODES = ['auto', 'clair', 'sombre'];
+    const LIBELLES = { auto: '◐ Thème : Auto', clair: '☀ Thème : Clair', sombre: '☾ Thème : Sombre' };
+    const COULEURS = { dark: '#17110D', light: '#FAF2EA' }; // barre d'état de la PWA
+    const racine = document.documentElement;
+    const systeme = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+    function lire() {
+      try {
+        const valeur = localStorage.getItem(CLE);
+        return MODES.indexOf(valeur) !== -1 ? valeur : 'auto';
+      } catch (e) {
+        return 'auto'; // stockage refusé : on suit l'appareil
+      }
+    }
+
+    let mode = lire();
+    let bouton = null;
+
+    function appliquer() {
+      const sombre = mode === 'sombre' || (mode === 'auto' && Boolean(systeme && systeme.matches));
+      const theme = sombre ? 'dark' : 'light';
+      racine.setAttribute('data-theme', theme);
+      racine.setAttribute('data-mode', mode);
+      let meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta && document.head) {
+        meta = document.createElement('meta');
+        meta.name = 'theme-color';
+        document.head.appendChild(meta);
+      }
+      if (meta) meta.setAttribute('content', COULEURS[theme]);
+      if (bouton) {
+        bouton.textContent = LIBELLES[mode];
+        bouton.setAttribute('aria-label', 'Changer de thème (actuel : ' + mode + ')');
+      }
+    }
+
+    // Appliqué tout de suite, avant l'affichage de la page : pas d'éclair blanc.
+    appliquer();
+
+    // L'appareil passe en sombre la nuit : on suit, tant qu'on est en mode Auto.
+    if (systeme) {
+      const suivre = () => { if (mode === 'auto') appliquer(); };
+      if (systeme.addEventListener) systeme.addEventListener('change', suivre);
+      else if (systeme.addListener) systeme.addListener(suivre);
+    }
+
+    function suivant() {
+      mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+      try {
+        localStorage.setItem(CLE, mode);
+      } catch (e) {
+        console.warn('Thème non gardé : ' + e.message);
+      }
+      appliquer();
+    }
+
+    // Le bouton se place tout seul : menu latéral (Maquette), barre de recherche (accueil),
+    // ou, à défaut, en bulle flottante. Un bouton #btn-theme déjà présent dans la page est réutilisé.
+    function placerBouton() {
+      bouton = document.getElementById('btn-theme');
+      if (!bouton) {
+        bouton = document.createElement('button');
+        bouton.id = 'btn-theme';
+        bouton.type = 'button';
+        const menu = document.getElementById('mq-menu');
+        const outils = document.querySelector('.outils-entete');
+        const liens = document.querySelector('.barre-liens');
+        if (menu) {
+          menu.appendChild(bouton);
+        } else if (outils) {
+          bouton.className = 'bouton doux';
+          outils.appendChild(bouton);
+        } else if (liens) {
+          bouton.className = 'lien-nav';
+          liens.appendChild(bouton);
+        } else {
+          bouton.className = 'bouton contour theme-flottant';
+          document.body.appendChild(bouton);
+        }
+      }
+      bouton.addEventListener('click', suivant);
+      appliquer();
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', placerBouton);
+    else placerBouton();
+  })();
+</script>

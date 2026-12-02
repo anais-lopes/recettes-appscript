@@ -1,0 +1,187 @@
+<script>
+  // ---------- Rubriques, modification (avec note), suppression ----------
+  let gestionOccupee = false;
+  let modif = null; // { recette, empreinte, initial }
+
+  function dessinerCases(id, cochees) {
+    $(id).replaceChildren(...RUBRIQUES.map((nom) => {
+      const etiquette = creer('label', 'case');
+      const coche = creer('input');
+      coche.type = 'checkbox';
+      coche.value = nom;
+      coche.checked = cochees.includes(nom);
+      etiquette.append(coche, creer('span', '', nom));
+      return etiquette;
+    }));
+  }
+
+  const casesCochees = (id) => [...$(id).querySelectorAll('input:checked')].map((c) => c.value);
+
+  function fermerGestion() {
+    $('menu-gestion').hidden = true;
+    $('btn-gestion').setAttribute('aria-expanded', 'false');
+  }
+
+  // Appelée à l'ouverture d'une recette : rubriques cliquables et menu.
+  function preparerGestion(recette) {
+    fermerGestion();
+    $('etiquettes').replaceChildren(...recette.rubriques.map((nom) => {
+      const bouton = creerBouton('etiquette' + (nom === 'À tester' ? ' a-tester' : ''), nom, ouvrirRubriques);
+      bouton.title = 'Changer les rubriques';
+      return bouton;
+    }));
+  }
+
+  // Une demande à la fois, avec les boutons bloqués pendant l'attente.
+  function envoyer(boutons, idMessage, attente, lancer, reussite) {
+    if (gestionOccupee) return;
+    gestionOccupee = true;
+    boutons.forEach((id) => { $(id).disabled = true; });
+    message(idMessage, attente);
+    const finir = () => {
+      gestionOccupee = false;
+      boutons.forEach((id) => { $(id).disabled = false; });
+    };
+    lancer(google.script.run
+      .withSuccessHandler((resultat) => {
+        finir();
+        message(idMessage);
+        reussite(resultat);
+      })
+      .withFailureHandler((erreur) => {
+        finir();
+        message(idMessage, 'Échec : ' + erreur.message);
+      }));
+  }
+
+  // ---------- Rubriques (on clique sur une étiquette de rubrique) ----------
+  let recetteFenetre = null;
+
+  function ouvrirRubriques() {
+    if (gestionOccupee) return;
+    fermerGestion();
+    recetteFenetre = recetteCourante;
+    dessinerCases('r-rubriques', recetteFenetre.rubriques);
+    message('message-rubriques');
+    $('fenetre-rubriques').showModal();
+  }
+
+  function enregistrerRubriques() {
+    const recette = recetteFenetre;
+    const choix = casesCochees('r-rubriques');
+    if (!choix.length) return message('message-rubriques', 'Choisis au moins une rubrique.');
+    envoyer(['r-enregistrer', 'r-annuler'], 'message-rubriques', 'Rangement dans Drive…',
+      (appel) => appel.changerRubriques(recette.id, choix),
+      (rubriques) => {
+        const avant = [...recette.rubriques].sort().join(', ');
+        const apres = [...rubriques].sort().join(', ');
+        if (avant !== apres) {
+          recette.journal = [{ d: new Date().toISOString(), c: [['m', 'Rubriques', avant, apres]] }, ...(recette.journal || [])];
+        }
+        recette.rubriques = rubriques;
+        $('fenetre-rubriques').close();
+        preparerGestion(recette);
+        dessinerSuivi(recette);
+      });
+  }
+
+  // ---------- Suppression ----------
+  function ouvrirSuppression() {
+    if (gestionOccupee) return;
+    fermerGestion();
+    recetteFenetre = recetteCourante;
+    $('s-nom').textContent = recetteFenetre.nom;
+    message('message-supprimer');
+    $('fenetre-supprimer').showModal();
+    $('s-annuler').focus();
+  }
+
+  function supprimer() {
+    const recette = recetteFenetre;
+    envoyer(['s-confirmer', 's-annuler'], 'message-supprimer', 'Suppression…',
+      (appel) => appel.supprimerRecette(recette.id),
+      () => {
+        ouvertes = ouvertes.filter((r) => r !== recette);
+        historique = historique.filter((id) => id !== recette.id);
+        sauver();
+        $('fenetre-supprimer').close();
+        dessinerAccueil();
+        afficherEcran('accueil');
+      });
+  }
+
+  // ---------- Modification (texte, rubriques et note) ----------
+  const etatFormulaire = () => JSON.stringify([$('m-titre').value, casesCochees('m-rubriques'), $('m-texte').value, $('m-note').value]);
+
+  function ouvrirModification() {
+    fermerGestion();
+    if (gestionOccupee) return;
+    const recette = recetteCourante;
+    if (recette.type !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+      alert('Le texte ne peut être modifié que dans les fichiers .docx. Pour ce fichier, enregistre-le d’abord en .docx avec Word. Les rubriques et la suppression restent disponibles.');
+      return;
+    }
+    modif = null;
+    $('m-formulaire').hidden = true;
+    $('m-enregistrer').hidden = true;
+    afficherEcran('modif');
+    envoyer(['m-enregistrer'], 'message-modif', 'Lecture du fichier…',
+      (appel) => appel.preparerModification(recette.id),
+      (contenu) => {
+        $('m-titre').value = recette.nom;
+        dessinerCases('m-rubriques', recette.rubriques);
+        $('m-texte').value = contenu.texte;
+        $('m-note').value = contenu.note || '';
+        modif = { recette: recette, empreinte: contenu.empreinte, initial: etatFormulaire() };
+        $('m-formulaire').hidden = false;
+        $('m-enregistrer').hidden = false;
+      });
+  }
+
+  function enregistrerModification() {
+    if (!modif) return;
+    const recette = modif.recette;
+    const choix = casesCochees('m-rubriques');
+    if (!$('m-titre').value.trim()) return message('message-modif', 'Le titre est obligatoire.');
+    if (!choix.length) return message('message-modif', 'Choisis au moins une rubrique.');
+    window.scrollTo(0, 0);
+    envoyer(['m-enregistrer', 'm-annuler'], 'message-modif', 'Enregistrement dans Drive…',
+      (appel) => appel.modifierRecette({
+        id: recette.id, titre: $('m-titre').value, rubriques: choix,
+        texte: $('m-texte').value, note: $('m-note').value, empreinte: modif.empreinte
+      }),
+      (resultat) => {
+        recette.nom = resultat.nom;
+        recette.rubriques = resultat.rubriques;
+        recette.version = resultat.version;
+        recette.note = resultat.note;
+        recette.lue = false; // le contenu sera relu dans Drive
+        modif = null;
+        ouvrirRecette(recette);
+      });
+  }
+
+  function annulerModification() {
+    if (modif && etatFormulaire() !== modif.initial && !confirm('Abandonner les modifications ?')) return;
+    modif = null;
+    ouvrirRecette(recetteCourante);
+  }
+
+  // ---------- Réactions aux clics ----------
+  $('btn-gestion').addEventListener('click', () => {
+    $('menu-gestion').hidden = !$('menu-gestion').hidden;
+    $('btn-gestion').setAttribute('aria-expanded', String(!$('menu-gestion').hidden));
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.zone-gestion')) fermerGestion(); });
+  $('g-modifier').addEventListener('click', ouvrirModification);
+  $('g-supprimer').addEventListener('click', ouvrirSuppression);
+  $('r-annuler').addEventListener('click', () => $('fenetre-rubriques').close());
+  $('r-enregistrer').addEventListener('click', enregistrerRubriques);
+  $('s-annuler').addEventListener('click', () => $('fenetre-supprimer').close());
+  $('s-confirmer').addEventListener('click', supprimer);
+  // La touche Échap ne ferme pas une fenêtre pendant un envoi.
+  ['fenetre-rubriques', 'fenetre-supprimer'].forEach((id) =>
+    $(id).addEventListener('cancel', (e) => { if (gestionOccupee) e.preventDefault(); }));
+  $('m-annuler').addEventListener('click', annulerModification);
+  $('m-enregistrer').addEventListener('click', enregistrerModification);
+</script>

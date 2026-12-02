@@ -1,0 +1,303 @@
+<style>
+  #fenetre-export { max-height: 92vh; overflow-y: auto; }
+  #export-apercu { display: block; max-width: 100%; max-height: 45vh; margin: 12px auto; border: 1px solid var(--ligne); }
+  #export-apercu.image { -webkit-touch-callout: default; }
+  #fenetre-export .groupe { margin-top: 12px; }
+  label.option-note { flex-direction: row; align-items: center; gap: 10px; }
+</style>
+
+<script>
+  // ---------- Exporter la recette en PDF ou en image ----------
+  // Tout se fait sur l'appareil : la recette est dessinée sur une « toile » (canvas),
+  // puis la toile devient une image PNG, ou des pages A4 rangées dans un PDF.
+
+  let fichierExporte = null; // le fichier prêt à être partagé ou téléchargé
+  let numeroExport = 0;      // ignore un résultat devenu inutile (fenêtre fermée, autre choix)
+
+  const PAGE_L = 1240;  // largeur d'une page, en pixels
+  const PAGE_H = 1754;  // hauteur d'une page A4 à la même échelle
+  const MARGE = 90;
+  const UTILE = PAGE_L - 2 * MARGE;
+
+  const police = (taille, graisse, titre) =>
+    (graisse || 400) + ' ' + taille + 'px ' + (titre ? "'Source Serif 4', Georgia, serif" : "'DM Sans', sans-serif");
+
+  function chargerImage(src) {
+    return new Promise((resoudre) => {
+      const image = new Image();
+      image.onload = () => resoudre(image);
+      image.onerror = () => resoudre(null);
+      image.src = src;
+    });
+  }
+
+  // Coupe un texte en lignes qui tiennent dans la largeur donnée.
+  function couper(dessin, texte, largeur) {
+    const lignes = [];
+    let ligne = '';
+    String(texte).split(/\s+/).filter(Boolean).forEach((mot) => {
+      const essai = ligne ? ligne + ' ' + mot : mot;
+      if (dessin.measureText(essai).width <= largeur) { ligne = essai; return; }
+      if (ligne) lignes.push(ligne);
+      ligne = '';
+      // Un mot plus large que la page (une adresse web) est coupé lettre par lettre.
+      Array.from(mot).forEach((lettre) => {
+        if (ligne && dessin.measureText(ligne + lettre).width > largeur) {
+          lignes.push(ligne);
+          ligne = '';
+        }
+        ligne += lettre;
+      });
+    });
+    if (ligne) lignes.push(ligne);
+    return lignes;
+  }
+
+  // La recette devient une suite de « blocs » : une hauteur et une façon de se dessiner.
+  function composerBlocs(recette, photo, avecNote) {
+    const mesure = document.createElement('canvas').getContext('2d');
+    const blocs = [];
+    const espace = (h) => blocs.push({ h: h, espace: true, dessiner: () => {} });
+
+    // texte : { taille, graisse, titre, couleur, retrait, puce }
+    function ajouter(texte, o) {
+      mesure.font = police(o.taille, o.graisse, o.titre);
+      const retrait = o.retrait || 0;
+      couper(mesure, texte, UTILE - retrait).forEach((ligne, i) => {
+        blocs.push({
+          h: Math.round(o.taille * 1.45),
+          garder: o.garder,
+          dessiner: (d, y) => {
+            d.font = police(o.taille, o.graisse, o.titre);
+            d.fillStyle = o.couleur || '#33182C';
+            d.fillText(ligne, MARGE + retrait, y);
+            if (i === 0 && o.puce) {
+              d.fillStyle = '#6A2456';
+              d.font = police(o.taille, 700);
+              d.fillText(o.puce, MARGE, y);
+            }
+          }
+        });
+      });
+    }
+
+    const section = (nom) => {
+      espace(30);
+      ajouter(nom, { taille: 40, graisse: 600, titre: true, couleur: '#6A2456', garder: true });
+      espace(8);
+      blocs[blocs.length - 1].garder = true; // le titre reste avec la suite
+    };
+
+    ajouter(decouperNom(recette.nom).nom, { taille: 62, graisse: 600, titre: true, couleur: '#6A2456' });
+    const infos = [recette.personnes, recette.temps && 'Préparation : ' + recette.temps].filter(Boolean);
+    if (infos.length) ajouter(infos.join(' · '), { taille: 28, graisse: 700 });
+
+    if (photo) {
+      const echelle = Math.min(UTILE / photo.width, 620 / photo.height);
+      const l = photo.width * echelle;
+      const h = photo.height * echelle;
+      espace(20);
+      blocs.push({ h: h, dessiner: (d, y) => d.drawImage(photo, (PAGE_L - l) / 2, y, l, h) });
+    }
+
+    if (avecNote && recette.note) {
+      section('Mes notes');
+      recette.note.split('\n').forEach((t) => ajouter(t, { taille: 30 }));
+    }
+    if (recette.ingredients.length) {
+      section('Ingrédients');
+      recette.ingredients.forEach((t) => ajouter(t, { taille: 30, retrait: 40, puce: '•' }));
+    }
+    if (recette.etapes.length) {
+      section('Préparation');
+      recette.etapes.forEach((t, i) => {
+        ajouter(t, { taille: 30, retrait: 60, puce: (i + 1) + '.' });
+        espace(14);
+      });
+    }
+    return blocs;
+  }
+
+  // Répartit les blocs en pages A4, sans couper une ligne ni laisser un titre seul en bas.
+  function paginer(blocs) {
+    const pages = [[]];
+    let y = MARGE;
+    blocs.forEach((bloc, i) => {
+      let besoin = bloc.h;
+      for (let j = i; blocs[j] && blocs[j].garder && blocs[j + 1]; j++) besoin += blocs[j + 1].h;
+      if (y + besoin > PAGE_H - MARGE && y > MARGE) {
+        pages.push([]);
+        y = MARGE;
+      }
+      if (bloc.espace && y === MARGE) return; // pas de vide en haut d'une page
+      pages[pages.length - 1].push({ bloc: bloc, y: y });
+      y += bloc.h;
+    });
+    return pages.filter((page) => page.length);
+  }
+
+  function dessinerToile(placements, hauteur) {
+    // Les téléphones limitent la taille d'une toile : une très longue recette est réduite.
+    const echelle = Math.min(1, Math.sqrt(15000000 / (PAGE_L * hauteur)));
+    const toile = document.createElement('canvas');
+    toile.width = Math.round(PAGE_L * echelle);
+    toile.height = Math.round(hauteur * echelle);
+    const d = toile.getContext('2d');
+    d.scale(echelle, echelle);
+    d.fillStyle = '#FFFFFF';
+    d.fillRect(0, 0, PAGE_L, hauteur);
+    d.textBaseline = 'top';
+    placements.forEach((p) => p.bloc.dessiner(d, p.y));
+    return toile;
+  }
+
+  function creerImageLongue(blocs) {
+    let y = MARGE;
+    const placements = blocs.map((bloc) => {
+      const place = { bloc: bloc, y: y };
+      y += bloc.h;
+      return place;
+    });
+    return dessinerToile(placements, Math.ceil(y + MARGE));
+  }
+
+  const octetsDe = (dataUrl) => Uint8Array.from(atob(dataUrl.split(',')[1]), (c) => c.charCodeAt(0));
+
+  // Un PDF minimal : chaque page contient une image JPEG en pleine page A4.
+  function creerPdf(toiles) {
+    const encodeur = new TextEncoder();
+    const morceaux = [];
+    const positions = []; // où commence chaque objet : le PDF en a besoin à la fin
+    let taille = 0;
+    const ecrire = (x) => {
+      const octets = typeof x === 'string' ? encodeur.encode(x) : x;
+      morceaux.push(octets);
+      taille += octets.length;
+    };
+    const objet = (n, entete, flux) => {
+      positions[n] = taille;
+      ecrire(n + ' 0 obj\n' + entete + '\n');
+      if (flux) {
+        ecrire('stream\n');
+        ecrire(flux);
+        ecrire('\nendstream\n');
+      }
+      ecrire('endobj\n');
+    };
+
+    ecrire('%PDF-1.4\n');
+    objet(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    objet(2, '<< /Type /Pages /Count ' + toiles.length + ' /Kids [' +
+      toiles.map((t, i) => (3 + i * 3) + ' 0 R').join(' ') + '] >>');
+    toiles.forEach((toile, i) => {
+      const n = 3 + i * 3;
+      const jpeg = octetsDe(toile.toDataURL('image/jpeg', 0.9));
+      const contenu = 'q 595 0 0 842 0 0 cm /Im Do Q';
+      objet(n, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im ' +
+        (n + 2) + ' 0 R >> >> /Contents ' + (n + 1) + ' 0 R >>');
+      objet(n + 1, '<< /Length ' + contenu.length + ' >>', contenu);
+      objet(n + 2, '<< /Type /XObject /Subtype /Image /Width ' + toile.width + ' /Height ' + toile.height +
+        ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpeg.length + ' >>', jpeg);
+    });
+    const debutTable = taille;
+    const total = positions.length;
+    ecrire('xref\n0 ' + total + '\n0000000000 65535 f \n');
+    for (let n = 1; n < total; n++) ecrire(String(positions[n]).padStart(10, '0') + ' 00000 n \n');
+    ecrire('trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + debutTable + '\n%%EOF');
+    return new Blob(morceaux, { type: 'application/pdf' });
+  }
+
+  const nomFichier = (nom, extension) =>
+    (nom.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'recette') + '.' + extension;
+
+  // ---------- Fenêtre d'export ----------
+  function viderExport() {
+    numeroExport++;
+    fichierExporte = null;
+    $('export-resultat').hidden = true;
+    $('export-apercu').removeAttribute('src');
+    $('export-message').textContent = '';
+  }
+
+  function ouvrirExport() {
+    const recette = recetteCourante;
+    if (!recette.lue) return alert('Attends que la recette soit entièrement chargée.');
+    viderExport();
+    $('export-ligne-note').hidden = !recette.note;
+    $('fenetre-export').showModal();
+  }
+
+  async function preparerExport(format) {
+    viderExport();
+    const numero = numeroExport;
+    const recette = recetteCourante;
+    const connue = photos.get(clePhoto(recette));
+    if (connue && connue.etat === 'attente') {
+      $('export-message').textContent = 'La photo est encore en chargement : réessaie dans un instant.';
+      return;
+    }
+    $('export-message').textContent = 'Préparation du fichier…';
+    try {
+      if (document.fonts) {
+        await Promise.all([police(30), police(30, 700), police(40, 600, true)]
+          .map((p) => document.fonts.load(p))).catch(() => {});
+      }
+      const photo = connue && connue.etat === 'ok' ? await chargerImage(connue.src) : null;
+      const blocs = composerBlocs(recette, photo, $('export-note').checked);
+      let blob;
+      let apercu;
+      let detail;
+      if (format === 'pdf') {
+        const toiles = paginer(blocs).map((page) => dessinerToile(page, PAGE_H));
+        blob = creerPdf(toiles);
+        apercu = toiles[0].toDataURL('image/jpeg', 0.8);
+        detail = 'PDF prêt (' + toiles.length + ' page(s)). Aperçu de la première page.';
+      } else {
+        apercu = creerImageLongue(blocs).toDataURL('image/png');
+        blob = new Blob([octetsDe(apercu)], { type: 'image/png' });
+        detail = 'Image prête. Tu peux aussi faire un appui long sur l’aperçu pour l’enregistrer.';
+      }
+      if (numero !== numeroExport) return;
+      fichierExporte = new File([blob], nomFichier(decouperNom(recette.nom).nom, format === 'pdf' ? 'pdf' : 'png'), { type: blob.type });
+      $('export-apercu').src = apercu;
+      $('export-apercu').className = format === 'pdf' ? '' : 'image';
+      if (!photo) detail += ' Cet export ne contient pas de photo.';
+      $('export-message').textContent = detail;
+      $('export-partager').hidden = !(navigator.canShare && navigator.canShare({ files: [fichierExporte] }));
+      $('export-resultat').hidden = false;
+    } catch (erreur) {
+      if (numero === numeroExport) $('export-message').textContent = 'Export impossible : ' + erreur.message;
+    }
+  }
+
+  // La feuille de partage du téléphone : Photos, Fichiers, Mail, Messages…
+  // Elle doit être ouverte directement par un clic, d'où ce second bouton.
+  function partagerExport() {
+    if (!fichierExporte) return;
+    navigator.share({ files: [fichierExporte] }).catch((erreur) => {
+      if (erreur.name === 'AbortError') return; // partage annulé
+      $('export-message').textContent = 'Le partage est bloqué ici. Utilise « Télécharger ».';
+    });
+  }
+
+  function telechargerExport() {
+    if (!fichierExporte) return;
+    const adresse = URL.createObjectURL(fichierExporte);
+    const lien = creer('a');
+    lien.href = adresse;
+    lien.download = fichierExporte.name;
+    $('fenetre-export').append(lien);
+    lien.click();
+    lien.remove();
+    setTimeout(() => URL.revokeObjectURL(adresse), 60000);
+  }
+
+  $('btn-exporter').addEventListener('click', ouvrirExport);
+  $('export-pdf').addEventListener('click', () => preparerExport('pdf'));
+  $('export-image').addEventListener('click', () => preparerExport('image'));
+  $('export-note').addEventListener('change', viderExport);
+  $('export-partager').addEventListener('click', partagerExport);
+  $('export-telecharger').addEventListener('click', telechargerExport);
+  $('export-fermer').addEventListener('click', () => $('fenetre-export').close());
+  $('fenetre-export').addEventListener('close', viderExport);
+</script>

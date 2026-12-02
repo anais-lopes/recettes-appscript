@@ -1,0 +1,442 @@
+<script>
+  // DIAGNOSTIC TEMPORAIRE : affiche toute erreur de la page. À retirer quand tout fonctionne.
+  window.addEventListener('error', (e) => alert('Erreur : ' + e.message + ' (ligne ' + e.lineno + ')'));
+
+  // ---------- 1. Données (lues dans Drive au chargement) ----------
+  let RUBRIQUES = [];
+  const MAX_EPINGLEES = 4;
+
+  // ---------- 2. État : ce qui est affiché en ce moment ----------
+  let selection = 'Toutes';
+  let epinglees = ['Plats', 'Desserts', 'À tester'];
+  let ouvertes = []; // la plus récemment ouverte en premier
+  let historique = []; // identifiants des recettes réellement ouvertes, la dernière en premier
+  let minuteurSauvegarde = null;
+  let recetteCourante = null;
+
+  // ---------- 3. Petits outils ----------
+  const $ = (id) => document.getElementById(id);
+
+  // Crée un élément HTML. textContent affiche le texte sans l'exécuter.
+  function creer(balise, classe, texte) {
+    const element = document.createElement(balise);
+    if (classe) element.className = classe;
+    if (texte) element.textContent = texte;
+    return element;
+  }
+
+  function creerBouton(classe, texte, action) {
+    const bouton = creer('button', classe, texte);
+    bouton.type = 'button';
+    bouton.addEventListener('click', action);
+    return bouton;
+  }
+
+  // Enregistre rubriques épinglées et historique (regroupe les changements rapprochés).
+  function sauver() {
+    clearTimeout(minuteurSauvegarde);
+    minuteurSauvegarde = setTimeout(() => {
+      google.script.run
+        .withFailureHandler((erreur) => console.warn('Sauvegarde impossible : ' + erreur.message))
+        .sauverEtat({
+          epinglees: epinglees,
+          historique: historique
+        });
+    }, 600);
+  }
+
+  function afficherEcran(nom) {
+    ['accueil', 'recette', 'ajout', 'modif', 'utile', 'minuteur'].forEach((e) => { $('ecran-' + e).hidden = (e !== nom); });
+    window.scrollTo(0, 0);
+  }
+
+  function fermerMenu() {
+    $('menu').hidden = true;
+    $('btn-menu').setAttribute('aria-expanded', 'false');
+  }
+
+  function choisir(rubrique) {
+    selection = rubrique;
+    $('recherche').value = '';
+    fermerMenu();
+    dessinerAccueil();
+  }
+
+  // ---------- 4. Photos ----------
+  // Elles sont demandées une par une, seulement pour les recettes affichées,
+  // puis gardées dans le navigateur de l'appareil pour les fois suivantes.
+  const MAX_DEMANDES = 2;   // photos demandées en même temps
+  const TAILLE_PHOTO = 900; // plus grand côté après réduction, en pixels
+  const photos = new Map(); // clé -> { etat: 'attente' | 'ok' | 'aucune' | 'erreur', src }
+  let file = [];            // recettes dont la photo reste à demander
+  let enCours = 0;
+
+  const clePhoto = (r) => r.id + '|' + (r.version || '');
+
+  // Petite base de données du navigateur. Si elle est refusée, l'appli marche sans.
+  const base = new Promise((resoudre) => {
+    try {
+      const demande = indexedDB.open('recettes', 1);
+      demande.onupgradeneeded = () => demande.result.createObjectStore('photos');
+      demande.onsuccess = () => resoudre(demande.result);
+      demande.onerror = () => resoudre(null);
+    } catch (e) {
+      resoudre(null);
+    }
+  });
+
+  function lireCache(cle) {
+    return base.then((db) => new Promise((resoudre) => {
+      if (!db) return resoudre(null);
+      try {
+        const demande = db.transaction('photos').objectStore('photos').get(cle);
+        demande.onsuccess = () => resoudre(demande.result || null);
+        demande.onerror = () => resoudre(null);
+      } catch (e) {
+        resoudre(null);
+      }
+    }));
+  }
+
+  function ecrireCache(cle, src) {
+    base.then((db) => {
+      if (!db) return;
+      try {
+        db.transaction('photos', 'readwrite').objectStore('photos').put(src, cle);
+      } catch (e) {
+        console.warn('Photo non gardée : ' + e.message);
+      }
+    });
+  }
+
+  // Réduit la photo : affichage plus fluide et moins de place sur l'appareil.
+  function reduire(src) {
+    return new Promise((resoudre, rejeter) => {
+      const image = new Image();
+      image.onload = () => {
+        const echelle = Math.min(1, TAILLE_PHOTO / Math.max(image.width, image.height));
+        const toile = document.createElement('canvas');
+        toile.width = Math.round(image.width * echelle);
+        toile.height = Math.round(image.height * echelle);
+        const dessin = toile.getContext('2d');
+        dessin.fillStyle = '#fff'; // le JPEG n'a pas de transparence
+        dessin.fillRect(0, 0, toile.width, toile.height);
+        dessin.drawImage(image, 0, 0, toile.width, toile.height);
+        resoudre(toile.toDataURL('image/jpeg', 0.82));
+      };
+      image.onerror = () => rejeter(new Error('image illisible'));
+      image.src = src;
+    });
+  }
+
+  // Met dans le cadre la photo, ou un texte qui explique pourquoi elle manque.
+  function remplirCadre(cadre, cle) {
+    const photo = photos.get(cle);
+    if (photo && photo.etat === 'ok') {
+      const image = creer('img');
+      image.src = photo.src;
+      image.alt = '';
+      cadre.replaceChildren(image);
+      return;
+    }
+    const textes = { attente: 'Chargement de la photo…', aucune: 'Pas de photo', erreur: 'Photo non chargée' };
+    cadre.textContent = photo ? textes[photo.etat] : 'Photo du plat';
+  }
+
+  // Met à jour tous les cadres de cette recette (carte et page recette).
+  function actualiserCadres(cle) {
+    document.querySelectorAll('.photo').forEach((cadre) => {
+      if (cadre.dataset.cle === cle) remplirCadre(cadre, cle);
+    });
+  }
+
+  function noterPhoto(cle, etat, src) {
+    photos.set(cle, { etat: etat, src: src });
+    actualiserCadres(cle);
+    dessinerBoutonPhotos();
+  }
+
+  // prioritaire : la recette ouverte passe devant les cartes.
+  function demanderPhoto(recette, prioritaire) {
+    const cle = clePhoto(recette);
+    if (photos.has(cle)) {
+      const i = file.indexOf(recette);
+      if (prioritaire && i > 0) file.unshift(file.splice(i, 1)[0]);
+      return;
+    }
+    photos.set(cle, { etat: 'attente' });
+    if (prioritaire) file.unshift(recette);
+    else file.push(recette);
+    avancerFile();
+  }
+
+  function avancerFile() {
+    while (enCours < MAX_DEMANDES && file.length) {
+      const recette = file.shift();
+      const cle = clePhoto(recette);
+      enCours++;
+      const terminer = (etat, src) => {
+        enCours--;
+        noterPhoto(cle, etat, src);
+        avancerFile();
+      };
+      lireCache(cle).then((gardee) => {
+        if (gardee) return terminer('ok', gardee);
+        google.script.run
+          .withSuccessHandler((src) => {
+            if (!src) return terminer('aucune');
+            reduire(src).then((petite) => {
+              ecrireCache(cle, petite);
+              terminer('ok', petite);
+            }).catch(() => terminer('erreur'));
+          })
+          .withFailureHandler((erreur) => {
+            console.warn('Photo de « ' + recette.nom + ' » : ' + erreur.message);
+            terminer('erreur');
+          })
+          .lirePhoto(recette.id);
+      });
+    }
+  }
+
+  // En haut de l'accueil : bouton affiché seulement si des photos ont échoué.
+  function dessinerBoutonPhotos() {
+    const echecs = [...photos.values()].filter((p) => p.etat === 'erreur').length;
+    $('btn-photos').hidden = echecs === 0;
+    $('btn-photos').textContent = 'Réessayer les photos (' + echecs + ')';
+  }
+
+  function reessayerPhotos() {
+    photos.forEach((photo, cle) => { if (photo.etat === 'erreur') photos.delete(cle); });
+    dessinerBoutonPhotos();
+    dessinerCartes();
+  }
+
+  // ---------- Smiley des favoris ----------
+  let SMILEY = ''; // l'image trouvée dans tes fichiers ; 🙂 tant qu'elle n'est pas choisie
+
+  function creerSmiley(classe) {
+    if (!SMILEY) return creer('span', classe, '🙂');
+    const image = creer('img', classe);
+    image.src = SMILEY;
+    image.alt = 'Recette favorite';
+    return image;
+  }
+
+  // ---------- 5. Accueil ----------
+  function recettesAffichees() {
+    const texte = $('recherche').value.trim().toLowerCase();
+    // Une recherche porte sur toutes les recettes (60 résultats au maximum).
+    if (texte) return ouvertes.filter((r) => r.nom.toLowerCase().includes(texte)).slice(0, 60);
+    // Sur « Toutes », seules les 12 premières sont dessinées.
+    if (selection === 'Toutes') return ouvertes.slice(0, 12);
+    if (selection === 'Favoris') return ouvertes.filter((r) => r.favori);
+    return ouvertes.filter((r) => r.rubriques.includes(selection));
+  }
+
+  function dessinerOvales() {
+    const boutons = ['Toutes', ...epinglees].map((nom) =>
+      creerBouton('bouton ' + (nom === selection ? 'actif' : 'doux'), nom, () => choisir(nom)));
+    $('ovales').replaceChildren(...boutons);
+  }
+
+  function dessinerMenu() {
+    const complet = epinglees.length >= MAX_EPINGLEES;
+    const aide = creer('p', '', complet
+      ? '4 rubriques favorites maximum : retirer-en une pour en ajouter.'
+      : '☆ : ajouter aux rubriques favorites.');
+    const lignes = RUBRIQUES.filter((nom) => !epinglees.includes(nom)).map((nom) => {
+      const ligne = creer('div', 'menu-ligne');
+      const etoile = creerBouton('etoile', '☆', (evenement) => {
+        evenement.stopPropagation(); // le menu reste ouvert
+        epinglees.push(nom);
+        sauver();
+        dessinerAccueil();
+      });
+      etoile.setAttribute('aria-label', 'Ajouter aux rubriques favorites : ' + nom);
+      etoile.disabled = complet;
+      ligne.append(creerBouton('nom', nom, () => choisir(nom)), etoile);
+      return ligne;
+    });
+    $('menu').replaceChildren(creerBouton('favoris', 'Favoris', () => choisir('Favoris')), aide, ...lignes);
+  }
+
+  // Ne demande la photo d'une carte que lorsqu'elle approche de l'écran.
+  const observateur = 'IntersectionObserver' in window
+    ? new IntersectionObserver((entrees) => {
+        entrees.forEach((entree) => {
+          if (!entree.isIntersecting) return;
+          observateur.unobserve(entree.target);
+          demanderPhoto(entree.target.recette);
+        });
+      }, { rootMargin: '300px' })
+    : null;
+
+  function dessinerCartes() {
+    // Les cartes précédentes disparaissent : on abandonne leurs demandes pas encore parties.
+    if (observateur) observateur.disconnect();
+    file.forEach((r) => photos.delete(clePhoto(r)));
+    file = [];
+
+    const liste = recettesAffichees();
+    const aCharger = [];
+    const cartes = liste.map((recette) => {
+      const carte = creerBouton('carte', '', () => ouvrirRecette(recette));
+      const cadre = creer('div', 'photo');
+      cadre.dataset.cle = clePhoto(recette);
+      remplirCadre(cadre, cadre.dataset.cle);
+      cadre.recette = recette;
+      aCharger.push(cadre);
+      const bande = creer('div', 'bande');
+      bande.append(creer('span', '', recette.nom));
+      if (recette.favori) bande.append(creerSmiley('mini-smiley'));
+      if (recette.rubriques.includes('À tester')) bande.append(creer('span', 'etiquette a-tester', 'À tester'));
+      carte.append(cadre, bande);
+      return carte;
+    });
+    $('cartes').replaceChildren(...cartes);
+    $('vide').hidden = liste.length > 0;
+    aCharger.forEach((cadre) => {
+      if (observateur) observateur.observe(cadre);
+      else demanderPhoto(cadre.recette);
+    });
+  }
+
+  function dessinerAccueil() {
+    dessinerOvales();
+    dessinerMenu();
+    dessinerCartes();
+    const recherche = $('recherche').value.trim();
+    $('titre-liste').textContent = recherche ? 'Résultats de la recherche'
+      : selection === 'Toutes' ? 'Dernières recettes ouvertes' : selection;
+    $('btn-retirer').hidden = Boolean(recherche) || !epinglees.includes(selection);
+  }
+
+  // ---------- 6. Page recette ----------
+  function dessinerFavori() {
+    const favori = recetteCourante.favori;
+    $('btn-favori').textContent = (favori ? '★' : '☆') + ' Favori';
+    $('btn-favori').setAttribute('aria-pressed', String(favori));
+    $('smiley').hidden = !favori;
+  }
+
+  // Remplit la page avec ce que la recette contient (vide tant qu'elle n'est pas lue).
+  function dessinerContenu(recette, message) {
+    const infos = [recette.personnes, recette.temps && 'Préparation : ' + recette.temps].filter(Boolean);
+    $('infos').textContent = infos.join(' · ');
+    $('infos').hidden = infos.length === 0;
+    $('liste-ingredients').replaceChildren(...recette.ingredients.map((t) => creer('li', '', t)));
+    const etapes = recette.etapes.map((t) => {
+      const li = creer('li');
+      li.append(creer('span', '', t));
+      return li;
+    });
+    if (message) {
+      const li = creer('li');
+      li.append(creer('span', '', message));
+      etapes.push(li);
+    }
+    $('liste-etapes').replaceChildren(...etapes);
+  }
+
+  function ouvrirRecette(recette) {
+    recetteCourante = recette;
+    // Place la recette en tête des dernières ouvertes.
+    ouvertes = [recette, ...ouvertes.filter((r) => r !== recette)];
+    historique = [recette.id, ...historique.filter((id) => id !== recette.id)].slice(0, 30);
+    sauver();
+    $('nom-recette').textContent = recette.nom;
+    preparerGestion(recette);
+    dessinerSuivi(recette);
+    dessinerFavori();
+    preparerChangementPhoto(recette);
+    $('photo-recette').dataset.cle = clePhoto(recette);
+    demanderPhoto(recette, true);
+    remplirCadre($('photo-recette'), clePhoto(recette));
+    afficherEcran('recette');
+
+    // Déjà lue pendant cette session : pas besoin de redemander à Drive.
+    if (recette.lue) { dessinerContenu(recette); return; }
+    dessinerContenu(recette, 'Chargement de la recette…');
+
+    google.script.run
+      .withSuccessHandler((contenu) => {
+        // Garde le favori et les rubriques, ajoute le contenu lu.
+        recette.personnes = contenu.personnes;
+        recette.temps = contenu.temps;
+        recette.ingredients = contenu.ingredients;
+        recette.etapes = contenu.etapes;
+        ['creee', 'origineCreation', 'modifiee', 'note', 'journal'].forEach((c) => { recette[c] = contenu[c]; });
+        recette.lue = true;
+        if (recetteCourante === recette) { // l'utilisateur n'est pas parti ailleurs
+          dessinerContenu(recette);
+          dessinerSuivi(recette);
+        }
+      })
+      .withFailureHandler((erreur) => {
+        if (recetteCourante === recette) dessinerContenu(recette, 'Impossible de lire cette recette : ' + erreur.message);
+      })
+      .lireRecette(recette.id, recette.nom);
+  }
+
+  // ---------- 7. Ajout (la suite est dans ScriptAjout.html) ----------
+  function afficherAjout(partie) {
+    ['choix', 'ecrire', 'importer'].forEach((p) => { $('ajout-' + p).hidden = (p !== partie); });
+    afficherEcran('ajout');
+  }
+
+  // ---------- 8. Chargement depuis Drive ----------
+  function charger(donnees) {
+    const etat = donnees.etat || {};
+    const ids = new Set(donnees.recettes.map((r) => r.id));
+    historique = (etat.historique || []).filter((id) => ids.has(id)); // oublie les recettes disparues
+    // Les recettes ouvertes récemment passent devant, les autres gardent leur ordre.
+    const rang = (r) => { const i = historique.indexOf(r.id); return i === -1 ? 1e9 : i; };
+    // Le contenu (ingrédients, étapes) est lu à l'ouverture de chaque recette.
+    ouvertes = donnees.recettes
+      .map((r) => Object.assign({ personnes: '', temps: '', ingredients: [], etapes: [] }, r))
+      .sort((a, b) => rang(a) - rang(b));
+    RUBRIQUES = donnees.rubriques;
+    SMILEY = donnees.smiley || '';
+    $('smiley').replaceChildren(creerSmiley('grand-smiley'));
+    if (Array.isArray(etat.epinglees)) epinglees = etat.epinglees; // sinon : rubriques par défaut
+    epinglees = epinglees.filter((nom) => RUBRIQUES.includes(nom)).slice(0, MAX_EPINGLEES);
+    $('vide').textContent = 'Aucune recette à afficher.';
+    dessinerAccueil();
+    lancerAnalyseFavoris();
+  }
+
+  // ---------- 9. Réactions aux clics ----------
+  $('btn-menu').addEventListener('click', () => {
+    $('menu').hidden = !$('menu').hidden;
+    $('btn-menu').setAttribute('aria-expanded', String(!$('menu').hidden));
+  });
+  // Un clic en dehors du menu le ferme.
+  document.addEventListener('click', (e) => { if (!e.target.closest('.zone-menu')) fermerMenu(); });
+  $('btn-retirer').addEventListener('click', () => {
+    epinglees = epinglees.filter((nom) => nom !== selection);
+    sauver();
+    choisir('Toutes');
+  });
+  $('recherche').addEventListener('input', dessinerAccueil);
+  $('btn-favori').addEventListener('click', () => {
+    basculerFavori();
+  });
+  $('btn-photos').addEventListener('click', reessayerPhotos);
+  $('btn-ajouter').addEventListener('click', () => afficherAjout('choix'));
+  document.querySelectorAll('.retour').forEach((bouton) => bouton.addEventListener('click', () => {
+    dessinerAccueil();
+    afficherEcran('accueil');
+  }));
+
+  // ---------- 10. Démarrage ----------
+  dessinerAccueil();
+  $('vide').textContent = 'Chargement des recettes…';
+  google.script.run
+    .withSuccessHandler(charger)
+    .withFailureHandler((erreur) => {
+      $('vide').hidden = false;
+      $('vide').textContent = 'Erreur : ' + erreur.message;
+    })
+    .listerRecettes();
+</script>

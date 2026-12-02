@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Source+Serif+4:wght@600&display=swap">
+  <?!= include('Styles'); ?>
+  <?!= include('StylesAjout'); ?>
+  <?!= include('StylesAccueil'); ?>
+</head>
+<body>
+
+  <!-- Écran 1 : accueil -->
+  <main id="ecran-accueil">
+    <header class="entete-site">
+      <div class="entete-contenu">
+        <div class="logo">
+          <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 30c-11-2-8-18 4-15 2-10 18-10 20 0 10-3 13 13 0 15v11H13zM13 35h24"/></svg>
+          <h1>Mes Recettes</h1>
+        </div>
+        <nav class="navigation" aria-label="Menu principal">
+          <button id="btn-accueil" type="button" class="lien-nav actif">Accueil</button>
+          <button id="btn-ajouter" type="button" class="lien-nav">Ajouter une recette</button>
+          <button id="btn-minuteur" type="button" class="lien-nav">Minuteur / Chrono</button>
+          <button id="btn-utile" type="button" class="lien-nav">Utile</button>
+        </nav>
+        <div class="outils-entete">
+          <div class="zone-recherche">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+            <input id="recherche" type="search" placeholder="Rechercher une recette…" aria-label="Rechercher une recette">
+          </div>
+          <button id="btn-photos" type="button" class="bouton doux" hidden></button>
+        </div>
+      </div>
+    </header>
+
+    <div class="contenu-accueil">
+      <p id="etat-analyse" class="aide" role="status" hidden></p>
+
+      <div class="titre-section"><h2>Par rubrique</h2></div>
+      <nav class="tuiles" aria-label="Rubriques">
+        <div id="ovales"></div>
+        <div class="zone-menu">
+          <button id="btn-menu" type="button" class="tuile" aria-expanded="false">
+            <span>Autres rubriques ▾</span>
+          </button>
+          <div id="menu" class="menu" hidden></div>
+        </div>
+      </nav>
+
+      <div class="titre-section">
+        <h2 id="titre-liste"></h2>
+        <button id="btn-retirer" type="button" class="bouton doux" hidden>★ Retirer des rubriques favorites</button>
+      </div>
+      <div id="cartes" class="cartes"></div>
+      <p id="vide" hidden>Aucune recette à afficher.</p>
+    </div>
+  </main>
+
+  <!-- Écran 2 : une recette -->
+  <main id="ecran-recette" hidden>
+    <header class="barre">
+      <button class="bouton doux retour">Accueil</button>
+      <div class="groupe">
+        <button id="btn-favori" class="bouton contour" aria-pressed="false">☆ Favori</button>
+        <button id="btn-exporter" type="button" class="bouton contour">Exporter</button>
+        <div class="zone-gestion">
+          <button id="btn-gestion" type="button" class="bouton principal" aria-expanded="false">Modifier / Supprimer ▾</button>
+          <div id="menu-gestion" class="menu" hidden>
+            <button id="g-modifier" type="button">Modifier (texte, rubriques, note)</button>
+            <button id="g-photo" type="button">Changer la photo</button>
+            <button id="g-recadrer" type="button">Recadrer la photo</button>
+            <hr>
+            <button id="g-supprimer" type="button" class="danger">Supprimer la recette…</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="entete-recette">
+      <div>
+        <h1 id="nom-recette" class="grand-titre"></h1>
+        <div id="etiquettes" class="groupe"></div>
+      </div>
+      <!-- Smiley provisoire : ton image sera ajoutée à une prochaine étape. -->
+      <div id="smiley" class="smiley" role="img" aria-label="Recette favorite" hidden>🙂</div>
+    </div>
+
+    <p id="dates" class="dates"></p>
+    <section id="bloc-note" class="note" aria-label="Mes notes" hidden>
+      <h2>Mes notes</h2>
+      <p id="note-texte"></p>
+    </section>
+
+    <div class="colonnes">
+      <aside>
+        <div class="carte">
+          <div id="photo-recette" class="photo">Photo du plat</div>
+          <p id="infos" class="infos"></p>
+        </div>
+        <input id="f-remplacer" type="file" accept="image/*" hidden>
+        <section class="ingredients">
+          <h2>Ingrédients</h2>
+          <ul id="liste-ingredients"></ul>
+        </section>
+      </aside>
+      <section>
+        <h2>Préparation</h2>
+        <ol id="liste-etapes" class="etapes"></ol>
+      </section>
+    </div>
+  </main>
+
+  <!-- Écran 4 : modifier une recette -->
+  <main id="ecran-modif" hidden>
+    <div class="panneau">
+      <h1>Modifier la recette</h1>
+      <p id="message-modif" class="message" role="status" hidden></p>
+      <div id="m-formulaire">
+        <label>Titre <input id="m-titre" type="text" maxlength="150"></label>
+        <fieldset>
+          <legend>Rubriques (au moins une)</legend>
+          <div id="m-rubriques" class="cases"></div>
+        </fieldset>
+        <label>Texte de la recette (une ligne par paragraphe du fichier Word) <textarea id="m-texte" rows="22"></textarea></label>
+        <p class="aide">Garde les lignes « Ingrédients : » et « Préparation : ». Le signe ↵ représente un retour à la ligne à l'intérieur d'un paragraphe, et ⇥ une tabulation.</p>
+        <label>Ma note (facultatif) <textarea id="m-note" rows="4" maxlength="2000" placeholder="Ex. : sucre réduit à 80 g, encore meilleur."></textarea></label>
+      </div>
+      <div class="barre fin">
+        <button id="m-annuler" type="button" class="bouton doux">Annuler</button>
+        <button id="m-enregistrer" type="button" class="bouton principal">Enregistrer les modifications</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Fenêtre : exporter la recette -->
+  <dialog id="fenetre-export">
+    <h2>Exporter la recette</h2>
+    <label id="export-ligne-note" class="option-note"><input id="export-note" type="checkbox" checked> Inclure mes notes</label>
+    <div class="groupe">
+      <button id="export-pdf" type="button" class="bouton principal">Créer un PDF</button>
+      <button id="export-image" type="button" class="bouton principal">Créer une image</button>
+    </div>
+    <p id="export-message" role="status"></p>
+    <div id="export-resultat" hidden>
+      <img id="export-apercu" alt="Aperçu de l'export">
+      <div class="groupe">
+        <button id="export-partager" type="button" class="bouton principal">Partager / Enregistrer</button>
+        <button id="export-telecharger" type="button" class="bouton contour">Télécharger</button>
+      </div>
+    </div>
+    <div class="barre fin">
+      <button id="export-fermer" type="button" class="bouton doux">Fermer</button>
+    </div>
+  </dialog>
+
+  <!-- Fenêtre : recadrer une photo -->
+  <dialog id="fenetre-recadrage">
+    <h2>Recadrer la photo</h2>
+    <p class="aide">Glisse l'image pour la recentrer, et utilise le curseur pour zoomer.</p>
+    <div id="cadre-recadrage"><img id="image-recadrage" alt="" draggable="false"></div>
+    <label>Zoom <input id="zoom-recadrage" type="range" min="1" max="3" step="0.01" value="1"></label>
+    <div class="barre fin">
+      <button id="c-annuler" type="button" class="bouton doux">Annuler</button>
+      <button id="c-valider" type="button" class="bouton principal">Valider</button>
+    </div>
+  </dialog>
+
+  <!-- Fenêtre : changer les rubriques -->
+  <dialog id="fenetre-rubriques">
+    <h2>Rubriques de la recette</h2>
+    <p id="message-rubriques" class="message" role="status" hidden></p>
+    <div id="r-rubriques" class="cases"></div>
+    <div class="barre fin">
+      <button id="r-annuler" type="button" class="bouton doux">Annuler</button>
+      <button id="r-enregistrer" type="button" class="bouton principal">Enregistrer</button>
+    </div>
+  </dialog>
+
+  <!-- Fenêtre : confirmer la suppression -->
+  <dialog id="fenetre-supprimer">
+    <h2>Supprimer cette recette ?</h2>
+    <p><strong id="s-nom"></strong></p>
+    <p>Le fichier et ses raccourcis iront dans la corbeille de Drive, où ils restent récupérables 30 jours.</p>
+    <p id="message-supprimer" class="message" role="status" hidden></p>
+    <div class="barre fin">
+      <button id="s-annuler" type="button" class="bouton principal" autofocus>Garder la recette</button>
+      <button id="s-confirmer" type="button" class="bouton danger-plein">Mettre à la corbeille</button>
+    </div>
+  </dialog>
+
+  <!-- Écran 3 : ajouter une recette -->
+  <main id="ecran-ajout" hidden>
+    <div class="panneau">
+      <div id="ajout-choix">
+        <h1>Ajouter une recette</h1>
+        <div class="choix">
+          <button id="btn-ecrire" type="button"><strong>L'écrire moi-même</strong><span>Remplir une page préremplie</span></button>
+          <button id="btn-importer" type="button"><strong>L'importer d'Internet</strong><span>Coller le lien d'une page</span></button>
+          <button id="btn-depuis-photo" type="button"><strong>À partir d'une photo</strong><span>Lire le texte d'une recette photographiée</span></button>
+        </div>
+      </div>
+
+      <div id="ajout-ecrire" hidden>
+        <h1>Nouvelle recette</h1>
+        <p id="message-ajout" class="message" role="status" hidden></p>
+        <label>Titre <input id="f-titre" type="text" maxlength="150"></label>
+        <fieldset>
+          <legend>Rubriques (au moins une)</legend>
+          <div id="f-rubriques" class="cases"></div>
+        </fieldset>
+        <div class="deux">
+          <label>Nombre de personnes <input id="f-personnes" type="text"></label>
+          <label>Temps <input id="f-temps" type="text"></label>
+        </div>
+        <label>Ingrédients (un par ligne) <textarea id="f-ingredients" rows="8"></textarea></label>
+        <label>Préparation (une étape par ligne) <textarea id="f-preparation" rows="10"></textarea></label>
+        <label>Note (facultatif) <textarea id="f-note" rows="3" maxlength="2000" placeholder="Ex. : à refaire avec moins de sucre."></textarea></label>
+        <div id="apercu" class="photo apercu"></div>
+        <div class="groupe">
+          <button id="btn-galerie" type="button" class="bouton contour">Choisir dans la galerie</button>
+          <button id="btn-camera" type="button" class="bouton contour">Prendre une photo</button>
+          <button id="btn-recadrer" type="button" class="bouton contour" hidden>Recadrer la photo</button>
+          <button id="btn-sans-photo" type="button" class="bouton doux" hidden>Retirer la photo</button>
+        </div>
+        <input id="f-galerie" type="file" accept="image/*" hidden>
+        <input id="f-camera" type="file" accept="image/*" capture="environment" hidden>
+        <button id="btn-enregistrer" type="button" class="bouton principal enregistrer">Enregistrer</button>
+      </div>
+
+      <div id="ajout-importer" hidden>
+        <h1>Importer d'Internet</h1>
+        <p id="message-import" class="message" role="status" hidden></p>
+        <label>Lien de la recette <input id="f-lien" type="url" placeholder="https://"></label>
+        <button id="btn-recuperer" type="button" class="bouton principal">Récupérer la recette</button>
+      </div>
+
+      <div id="ajout-photo" hidden>
+        <h1>À partir d'une photo</h1>
+        <p>Photographie la recette bien à plat, dans le bon sens, avec une image nette et bien éclairée. Une seule photo est lue à la fois.</p>
+        <p id="message-photo" class="message" role="status" hidden></p>
+        <div class="groupe">
+          <button id="btn-photo-camera" type="button" class="bouton principal">Prendre une photo</button>
+          <button id="btn-photo-galerie" type="button" class="bouton contour">Choisir dans la galerie</button>
+        </div>
+        <input id="f-recette-camera" type="file" accept="image/*" capture="environment" hidden>
+        <input id="f-recette-galerie" type="file" accept="image/*" hidden>
+      </div>
+
+      <div class="barre fin">
+        <button class="bouton doux retour">Annuler</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Écran 5 : outils utiles -->
+  <main id="ecran-utile" hidden>
+    <header class="barre">
+      <button class="bouton doux retour">Accueil</button>
+    </header>
+    <h1>Utile</h1>
+
+    <section class="outil">
+      <h2>Convertisseur de mesures</h2>
+      <div class="trois">
+        <label>Quantité <input id="u-valeur" type="text" inputmode="decimal" value="1" autocomplete="off"></label>
+        <label>De <select id="u-de"></select></label>
+        <label>Vers <select id="u-vers"></select></label>
+      </div>
+      <label>Ingrédient (pour passer d'un volume à un poids) <select id="u-ingredient"></select></label>
+      <p id="u-resultat" class="resultat" role="status"></p>
+      <p id="u-note" class="aide"></p>
+    </section>
+
+    <section class="outil">
+      <h2>Température du four</h2>
+      <div class="deux">
+        <label>Valeur <input id="f4-valeur" type="text" inputmode="decimal" value="180" autocomplete="off"></label>
+        <label>Unité
+          <select id="f4-unite">
+            <option value="c">°C</option>
+            <option value="f">°F</option>
+            <option value="th">Thermostat</option>
+          </select>
+        </label>
+      </div>
+      <p id="f4-resultat" class="resultat" role="status"></p>
+      <div id="f4-table" class="table-four"></div>
+    </section>
+
+    <section class="outil">
+      <h2>Équivalences utiles</h2>
+      <ul id="u-equiv"></ul>
+      <p class="aide">Tasse américaine = 240 ml (la tasse australienne vaut 250 ml). Les poids par tasse sont des moyennes.</p>
+    </section>
+  </main>
+
+  <!-- Écran 6 : minuteurs et chronomètres -->
+  <main id="ecran-minuteur" hidden>
+    <header class="barre">
+      <button class="bouton doux retour">Accueil</button>
+    </header>
+    <h1>Minuteur et chronomètre</h1>
+
+    <section class="outil">
+      <h2>Minuteurs</h2>
+      <div class="quatre">
+        <label>Heures <input id="mn-h" type="text" inputmode="numeric" value="0" autocomplete="off"></label>
+        <label>Minutes <input id="mn-m" type="text" inputmode="numeric" value="10" autocomplete="off"></label>
+        <label>Secondes <input id="mn-s" type="text" inputmode="numeric" value="0" autocomplete="off"></label>
+        <label>Nom (facultatif) <input id="mn-nom" type="text" maxlength="40" placeholder="Ex. : pâtes" autocomplete="off"></label>
+      </div>
+      <div class="groupe">
+        <button id="mn-ajouter" type="button" class="bouton principal">+ Ajouter un minuteur</button>
+        <button id="mn-test" type="button" class="bouton doux">Tester le son</button>
+      </div>
+      <div id="mn-liste" class="instruments" data-vide="Aucun minuteur pour le moment."></div>
+    </section>
+
+    <section class="outil">
+      <h2>Chronomètres</h2>
+      <label>Nom (facultatif) <input id="ch-nom" type="text" maxlength="40" placeholder="Ex. : pâte à lever" autocomplete="off"></label>
+      <button id="ch-ajouter" type="button" class="bouton principal">+ Ajouter un chronomètre</button>
+      <div id="ch-liste" class="instruments" data-vide="Aucun chronomètre pour le moment."></div>
+    </section>
+  </main>
+
+  <?!= include('Script'); ?>
+  <?!= include('ScriptAjout'); ?>
+  <?!= include('ScriptGestion'); ?>
+  <?!= include('ScriptNotes'); ?>
+  <?!= include('ScriptUtile'); ?>
+  <?!= include('ScriptMinuteur'); ?>
+  <?!= include('ScriptAccueil'); ?>  <?!= include('ThemeSombre'); ?>
+  <?!= include('ScriptExport'); ?>
+  <?!= include('ScriptPhoto'); ?>
+  <?!= include('Theme'); ?>
+  <?!= include('ScriptTri'); ?>
+  <?!= include('Maquette'); ?>
+  
+</body>
+</html>

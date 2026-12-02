@@ -1,0 +1,80 @@
+<style>
+  .choix { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+</style>
+
+<script>
+  // ---------- Ajouter une recette à partir d'une photo ----------
+  let demandePhoto = 0; // permet d'ignorer la réponse d'une lecture abandonnée
+
+  // L'écran « photo » s'ajoute à ceux que Script.html connaît déjà.
+  const afficherAjoutBase = afficherAjout;
+  afficherAjout = function (partie) {
+    afficherAjoutBase(partie);
+    $('ajout-photo').hidden = partie !== 'photo';
+  };
+
+  function bloquerPhoto(valeur) {
+    ['btn-photo-camera', 'btn-photo-galerie'].forEach((id) => { $(id).disabled = valeur; });
+  }
+
+  function abandonnerLecture() {
+    demandePhoto++;
+    if ($('btn-photo-camera').disabled) occuper(false);
+    bloquerPhoto(false);
+    message('message-photo');
+  }
+
+  function lireRecettePhoto(fichier) {
+    if (occupe) return;
+    occuper(true);
+    bloquerPhoto(true);
+    const numero = ++demandePhoto;
+    message('message-photo', 'Lecture du texte de la photo… Cela peut prendre un moment.');
+    const terminer = () => {
+      occuper(false);
+      bloquerPhoto(false);
+    };
+    const echec = (erreur) => {
+      if (numero !== demandePhoto) return;
+      terminer();
+      message('message-photo', 'Lecture impossible : ' + erreur.message);
+    };
+
+    const adresse = URL.createObjectURL(fichier);
+    preparerPhoto(adresse) // réduit la photo avant l'envoi (fonction de ScriptAjout)
+      .then((photo) => {
+        URL.revokeObjectURL(adresse);
+        if (numero !== demandePhoto) return;
+        google.script.run
+          .withSuccessHandler((r) => {
+            if (numero !== demandePhoto) return;
+            terminer();
+            message('message-photo');
+            $('f-titre').value = r.titre;
+            $('f-personnes').value = r.personnes;
+            $('f-temps').value = r.temps;
+            $('f-ingredients').value = r.ingredients.join('\n');
+            $('f-preparation').value = r.etapes.join('\n');
+            afficherAjout('ecrire');
+            message('message-ajout', (r.complet ? '' : 'Les parties de la recette n’ont pas toutes été reconnues : range le texte dans les bons champs. ') +
+              'Relis tout, surtout les quantités, choisis les rubriques, puis enregistre.');
+          })
+          .withFailureHandler(echec)
+          .importerDepuisPhoto(photo.src);
+      })
+      .catch((erreur) => {
+        URL.revokeObjectURL(adresse);
+        echec(erreur);
+      });
+  }
+
+  $('btn-depuis-photo').addEventListener('click', () => { viderFormulaire(); message('message-photo'); afficherAjout('photo'); });
+  $('btn-photo-camera').addEventListener('click', () => $('f-recette-camera').click());
+  $('btn-photo-galerie').addEventListener('click', () => $('f-recette-galerie').click());
+  ['f-recette-camera', 'f-recette-galerie'].forEach((id) => $(id).addEventListener('change', (e) => {
+    const fichier = e.target.files[0];
+    e.target.value = ''; // permet de rechoisir la même image
+    if (fichier) lireRecettePhoto(fichier);
+  }));
+  document.querySelectorAll('#ecran-ajout .retour').forEach((bouton) => bouton.addEventListener('click', abandonnerLecture));
+</script>

@@ -1,0 +1,131 @@
+<script>
+  // ---------- Dates, note affichée, journal, favoris ----------
+  const dateLisible = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+  const dateHeure = (iso) => dateLisible(iso) + ' à ' + new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+  // Une ligne du journal : « avant → après », « + ajout », « supprimée » ou une simple information.
+  function ligneJournal(changement) {
+    const [genre, titre, avant, apres] = changement;
+    const ligne = creer('div', 'journal-ligne');
+    if (titre) ligne.append(creer('span', 'journal-titre', titre + ' : '));
+    if (genre === 'm') {
+      ligne.append(creer('span', 'journal-avant', avant), creer('span', 'journal-fleche', ' → '), creer('span', 'journal-apres', apres));
+    } else if (genre === 's') {
+      ligne.append(creer('span', 'journal-avant', avant), creer('span', '', ' (ligne supprimée)'));
+    } else if (genre === 'a') {
+      ligne.append(creer('span', 'journal-apres', '+ ' + apres));
+    } else {
+      ligne.append(creer('span', '', avant));
+    }
+    return ligne;
+  }
+
+  // « Dernière modification… » : le détail n'apparaît qu'au survol (ou au toucher sur tablette).
+  function creerJournal(texte, journal) {
+    const zone = creer('span', 'journal');
+    zone.tabIndex = 0;
+    zone.setAttribute('role', 'button');
+    zone.setAttribute('aria-label', texte + ' : voir le journal des modifications');
+    zone.append(creer('span', '', texte));
+    const bulle = creer('div', 'journal-bulle');
+    bulle.append(creer('div', 'journal-entete', 'Journal des modifications'));
+    if (!journal.length) {
+      bulle.append(creer('div', 'journal-entree', 'Aucune modification enregistrée par l’application. Les changements faits directement dans Word n’y apparaissent pas.'));
+    }
+    journal.forEach((entree) => {
+      const bloc = creer('div', 'journal-entree');
+      bloc.append(creer('div', 'journal-date', dateHeure(entree.d)));
+      entree.c.forEach((changement) => bloc.append(ligneJournal(changement)));
+      bulle.append(bloc);
+    });
+    zone.append(bulle);
+    zone.addEventListener('click', (e) => {
+      e.stopPropagation();
+      zone.classList.toggle('ouvert');
+    });
+    return zone;
+  }
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.journal.ouvert').forEach((z) => z.classList.remove('ouvert'));
+  });
+
+  function dessinerDates(recette) {
+    const morceaux = [];
+    if (recette.creee) {
+      morceaux.push(creer('span', '', (recette.origineCreation === 'word' ? 'Créée le ' : 'Créée ou importée le ') + dateLisible(recette.creee)));
+    }
+    if (recette.modifiee) {
+      const texte = 'Dernière modification le ' + dateLisible(recette.modifiee);
+      morceaux.push(creerJournal(texte, recette.journal || []));
+    }
+    const contenu = [];
+    morceaux.forEach((m, i) => {
+      if (i) contenu.push(document.createTextNode(' · '));
+      contenu.push(m);
+    });
+    $('dates').replaceChildren(...contenu);
+  }
+
+  // Dates et note en haut de la recette. La note n'apparaît que si elle existe.
+  // Elle se modifie depuis « Modifier / Supprimer » puis « Modifier la recette ».
+  function dessinerSuivi(recette) {
+    dessinerDates(recette);
+    $('bloc-note').hidden = !recette.note;
+    $('note-texte').textContent = recette.note || '';
+  }
+
+  // ---------- Favoris ----------
+  const choisisIci = new Map(); // choix faits depuis l'ouverture : l'analyse ne les écrase pas
+
+  function basculerFavori() {
+    const recette = recetteCourante;
+    const valeur = !recette.favori;
+    recette.favori = valeur;
+    choisisIci.set(recette.id, valeur);
+    dessinerFavori();
+    google.script.run
+      .withSuccessHandler((avertissement) => { if (avertissement) alert(avertissement); })
+      .withFailureHandler((erreur) => {
+        recette.favori = !valeur;
+        choisisIci.set(recette.id, !valeur);
+        if (recetteCourante === recette) dessinerFavori();
+        alert('Favori non enregistré : ' + erreur.message);
+      })
+      .definirFavori(recette.id, valeur);
+  }
+
+  function etatAnalyse(texte) {
+    $('etat-analyse').textContent = texte;
+    $('etat-analyse').hidden = !texte;
+  }
+
+  // Lit les fichiers petit à petit pour repérer le smiley. L'appli reste utilisable.
+  function lancerAnalyseFavoris(precedent) {
+    google.script.run
+      .withSuccessHandler((r) => {
+        if (r.sansSmiley) return etatAnalyse('Smiley non choisi : lance trouverSmileyFavori dans l’éditeur.');
+        let change = false;
+        ouvertes.forEach((recette) => {
+          const valeur = choisisIci.has(recette.id) ? choisisIci.get(recette.id) : r.favoris[recette.id];
+          if (valeur !== undefined && valeur !== recette.favori) {
+            recette.favori = valeur;
+            change = true;
+          }
+        });
+        if (change) {
+          if (!$('ecran-accueil').hidden) dessinerCartes();
+          if (!$('ecran-recette').hidden) dessinerFavori();
+        }
+        // On continue tant que le nombre de fichiers restants diminue.
+        if (r.restantes && (precedent === undefined || r.restantes < precedent)) {
+          etatAnalyse('Recherche des favoris : ' + r.restantes + ' recettes à analyser…');
+          lancerAnalyseFavoris(r.restantes);
+        } else {
+          etatAnalyse(r.erreurs ? r.erreurs + ' fichier(s) n’ont pas pu être analysés.' : '');
+        }
+      })
+      .withFailureHandler((erreur) => etatAnalyse('Recherche des favoris interrompue : ' + erreur.message + ' (recharge la page pour reprendre).'))
+      .analyserFavoris();
+  }
+</script>

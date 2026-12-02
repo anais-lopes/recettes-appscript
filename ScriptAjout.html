@@ -1,0 +1,315 @@
+<script>
+  // ---------- Formulaire d'ajout, import et changement de photo ----------
+  const TAILLE_ENVOI = 1600; // plus grand côté de la photo enregistrée dans le fichier Word
+  let brouillonPhoto = null; // { src, largeur, hauteur }
+  let sourceImport = '';
+  let occupe = false;
+
+  // Transforme une image (fichier choisi ou importé) en JPEG de taille raisonnable.
+  function preparerPhoto(src) {
+    return new Promise((resoudre, rejeter) => {
+      const image = new Image();
+      image.onload = () => {
+        const echelle = Math.min(1, TAILLE_ENVOI / Math.max(image.width, image.height));
+        const toile = document.createElement('canvas');
+        toile.width = Math.round(image.width * echelle);
+        toile.height = Math.round(image.height * echelle);
+        const dessin = toile.getContext('2d');
+        dessin.fillStyle = '#fff';
+        dessin.fillRect(0, 0, toile.width, toile.height);
+        dessin.drawImage(image, 0, 0, toile.width, toile.height);
+        resoudre({ src: toile.toDataURL('image/jpeg', 0.85), largeur: toile.width, hauteur: toile.height });
+      };
+      image.onerror = () => rejeter(new Error('Cette image ne peut pas être lue.'));
+      image.src = src;
+    });
+  }
+
+  // Lit l'image choisie, puis ouvre le recadrage. Renvoie null si tu annules.
+  function lireFichier(fichier) {
+    return new Promise((resoudre, rejeter) => {
+      const lecteur = new FileReader();
+      lecteur.onload = () => resoudre(lecteur.result);
+      lecteur.onerror = () => rejeter(new Error('Lecture du fichier impossible.'));
+      lecteur.readAsDataURL(fichier);
+    }).then(recadrer);
+  }
+
+  // ---------- Recadrage ----------
+  let recadrage = null; // { image, resoudre, fw, fh, base, zoom, x, y }
+  let glisse = null;
+
+  function placerRecadrage() {
+    const e = recadrage;
+    const s = e.base * e.zoom;
+    e.x = Math.min(0, Math.max(e.fw - e.image.width * s, e.x));
+    e.y = Math.min(0, Math.max(e.fh - e.image.height * s, e.y));
+    $('image-recadrage').style.transform = 'translate(' + e.x + 'px,' + e.y + 'px) scale(' + s + ')';
+  }
+
+  // Renvoie { src, largeur, hauteur } (JPEG recadré), ou null si annulé.
+  function recadrer(src) {
+    return new Promise((resoudre, rejeter) => {
+      const image = new Image();
+      image.onload = () => {
+        $('fenetre-recadrage').showModal();
+        const cadre = $('cadre-recadrage');
+        const fw = cadre.clientWidth;
+        const fh = cadre.clientHeight;
+        const base = Math.max(fw / image.width, fh / image.height); // l'image remplit le cadre
+        recadrage = {
+          image: image, resoudre: resoudre, fw: fw, fh: fh, base: base, zoom: 1,
+          x: (fw - image.width * base) / 2, y: (fh - image.height * base) / 2
+        };
+        const affichee = $('image-recadrage');
+        affichee.src = src;
+        affichee.style.width = image.width + 'px';
+        affichee.style.height = image.height + 'px';
+        $('zoom-recadrage').value = '1';
+        placerRecadrage();
+      };
+      image.onerror = () => rejeter(new Error('Cette image ne peut pas être lue.'));
+      image.src = src;
+    });
+  }
+
+  function validerRecadrage() {
+    const e = recadrage;
+    if (!e) return;
+    const s = e.base * e.zoom;
+    const sw = e.fw / s;
+    const sh = e.fh / s;
+    const largeur = Math.round(Math.min(TAILLE_ENVOI, sw));
+    const hauteur = Math.round(largeur * e.fh / e.fw);
+    const toile = document.createElement('canvas');
+    toile.width = largeur;
+    toile.height = hauteur;
+    const dessin = toile.getContext('2d');
+    dessin.fillStyle = '#fff';
+    dessin.fillRect(0, 0, largeur, hauteur);
+    dessin.drawImage(e.image, -e.x / s, -e.y / s, sw, sh, 0, 0, largeur, hauteur);
+    recadrage = null;
+    $('fenetre-recadrage').close();
+    e.resoudre({ src: toile.toDataURL('image/jpeg', 0.85), largeur: largeur, hauteur: hauteur });
+  }
+
+  $('c-valider').addEventListener('click', validerRecadrage);
+  $('c-annuler').addEventListener('click', () => $('fenetre-recadrage').close());
+  // Fermeture (Annuler ou Échap) sans validation : on renvoie null.
+  $('fenetre-recadrage').addEventListener('close', () => {
+    if (!recadrage) return;
+    const e = recadrage;
+    recadrage = null;
+    e.resoudre(null);
+  });
+  $('zoom-recadrage').addEventListener('input', () => {
+    if (!recadrage) return;
+    const e = recadrage;
+    const avant = e.base * e.zoom;
+    const cx = (e.fw / 2 - e.x) / avant; // point au centre du cadre, gardé fixe
+    const cy = (e.fh / 2 - e.y) / avant;
+    e.zoom = Number($('zoom-recadrage').value);
+    const apres = e.base * e.zoom;
+    e.x = e.fw / 2 - cx * apres;
+    e.y = e.fh / 2 - cy * apres;
+    placerRecadrage();
+  });
+  const cadreRecadrage = $('cadre-recadrage');
+  cadreRecadrage.addEventListener('pointerdown', (ev) => {
+    if (!recadrage) return;
+    glisse = { px: ev.clientX, py: ev.clientY, x: recadrage.x, y: recadrage.y };
+    cadreRecadrage.setPointerCapture(ev.pointerId);
+  });
+  cadreRecadrage.addEventListener('pointermove', (ev) => {
+    if (!glisse || !recadrage) return;
+    recadrage.x = glisse.x + ev.clientX - glisse.px;
+    recadrage.y = glisse.y + ev.clientY - glisse.py;
+    placerRecadrage();
+  });
+  ['pointerup', 'pointercancel'].forEach((nom) => cadreRecadrage.addEventListener(nom, () => { glisse = null; }));
+
+  // ---------- Formulaire ----------
+  function message(id, texte) {
+    $(id).textContent = texte || '';
+    $(id).hidden = !texte;
+  }
+
+  function dessinerApercu() {
+    const cadre = $('apercu');
+    if (brouillonPhoto) {
+      const image = creer('img');
+      image.src = brouillonPhoto.src;
+      image.alt = 'Aperçu de la photo';
+      cadre.replaceChildren(image);
+    } else {
+      cadre.textContent = 'Pas de photo';
+    }
+    $('btn-recadrer').hidden = !brouillonPhoto;
+    $('btn-sans-photo').hidden = !brouillonPhoto;
+  }
+
+  function viderFormulaire() {
+    ['f-titre', 'f-personnes', 'f-temps', 'f-ingredients', 'f-preparation', 'f-note', 'f-lien'].forEach((id) => { $(id).value = ''; });
+    brouillonPhoto = null;
+    sourceImport = '';
+    message('message-ajout');
+    message('message-import');
+    dessinerCases('f-rubriques', []);
+    dessinerApercu();
+  }
+
+  // Pendant une demande au serveur : pas de double clic.
+  function occuper(valeur) {
+    occupe = valeur;
+    ['btn-enregistrer', 'btn-recuperer'].forEach((id) => { $(id).disabled = valeur; });
+    $('btn-enregistrer').textContent = valeur ? 'Patiente…' : 'Enregistrer';
+    $('btn-recuperer').textContent = valeur ? 'Patiente…' : 'Récupérer la recette';
+  }
+
+  function recupererRecette() {
+    const lien = $('f-lien').value.trim();
+    if (occupe) return;
+    if (!lien) return message('message-import', 'Colle d’abord un lien.');
+    message('message-import');
+    occuper(true);
+    google.script.run
+      .withSuccessHandler((r) => {
+        $('f-titre').value = r.titre;
+        $('f-personnes').value = r.personnes;
+        $('f-temps').value = r.temps;
+        $('f-ingredients').value = r.ingredients.join('\n');
+        $('f-preparation').value = r.etapes.join('\n');
+        sourceImport = r.source;
+        const photoPrete = r.photo ? preparerPhoto(r.photo).catch(() => null) : Promise.resolve(null);
+        photoPrete.then((photo) => {
+          brouillonPhoto = photo;
+          dessinerApercu();
+          occuper(false);
+          afficherAjout('ecrire');
+          message('message-ajout', [r.message, photo ? '' : 'Aucune photo récupérée.', 'Relis, choisis les rubriques, puis enregistre.']
+            .filter(Boolean).join(' '));
+        });
+      })
+      .withFailureHandler((erreur) => {
+        occuper(false);
+        message('message-import', 'Import impossible : ' + erreur.message);
+      })
+      .importerRecette(lien);
+  }
+
+  function enregistrer() {
+    if (occupe) return;
+    const rubriques = casesCochees('f-rubriques');
+    if (!$('f-titre').value.trim()) return message('message-ajout', 'Le titre est obligatoire.');
+    if (!rubriques.length) return message('message-ajout', 'Choisis au moins une rubrique.');
+    message('message-ajout', 'Enregistrement dans Drive…');
+    occuper(true);
+    const photo = brouillonPhoto;
+    google.script.run
+      .withSuccessHandler((reponse) => {
+        occuper(false);
+        const recette = Object.assign({ personnes: '', temps: '', ingredients: [], etapes: [] }, reponse.recette);
+        ouvertes.push(recette);
+        viderFormulaire();
+        ouvrirRecette(recette);
+        if (reponse.avertissement) alert(reponse.avertissement);
+      })
+      .withFailureHandler((erreur) => {
+        occuper(false); // le texte saisi reste dans le formulaire
+        message('message-ajout', 'Enregistrement impossible : ' + erreur.message);
+      })
+      .enregistrerRecette({
+        titre: $('f-titre').value,
+        rubriques: rubriques,
+        personnes: $('f-personnes').value,
+        temps: $('f-temps').value,
+        ingredients: $('f-ingredients').value,
+        preparation: $('f-preparation').value,
+        note: $('f-note').value,
+        source: sourceImport,
+        photo: photo
+      });
+  }
+
+  // ---------- Changer la photo d'une recette existante ----------
+  let photoEnEnvoi = null; // la recette dont la photo est en cours d'envoi
+
+  function preparerChangementPhoto(recette) {
+    const enCoursIci = photoEnEnvoi === recette;
+    $('g-photo').disabled = Boolean(photoEnEnvoi);
+    $('g-recadrer').disabled = Boolean(photoEnEnvoi);
+    $('g-photo').textContent = enCoursIci ? 'Envoi de la photo…' : 'Changer la photo';
+  }
+
+  // photo : { src, largeur, hauteur } déjà recadrée (null si l'utilisateur a annulé).
+  function envoyerPhoto(photo) {
+    const recette = recetteCourante;
+    if (!photo || photoEnEnvoi) return;
+    if (!confirm('Remplacer la photo du plat dans le fichier Word de « ' + recette.nom + ' » ?')) return;
+    photoEnEnvoi = recette;
+    preparerChangementPhoto(recette);
+    const terminer = (erreur) => {
+      photoEnEnvoi = null;
+      preparerChangementPhoto(recetteCourante);
+      if (erreur) alert('Photo non modifiée : ' + erreur.message);
+    };
+    google.script.run
+      .withSuccessHandler((version) => {
+        recette.version = version;
+        recette.modifiee = new Date().toISOString();
+        recette.journal = [{ d: recette.modifiee, c: [['i', 'Photo', 'remplacée', '']] }, ...(recette.journal || [])];
+        if (recetteCourante === recette) dessinerSuivi(recette);
+        const cle = clePhoto(recette);
+        reduire(photo.src).then((petite) => {
+          ecrireCache(cle, petite);
+          noterPhoto(cle, 'ok', petite);
+        });
+        photos.set(cle, { etat: 'ok', src: photo.src });
+        if (recetteCourante === recette) {
+          $('photo-recette').dataset.cle = cle;
+          remplirCadre($('photo-recette'), cle);
+        }
+        terminer();
+      })
+      .withFailureHandler(terminer)
+      .changerPhoto(recette.id, photo);
+  }
+
+  // ---------- Réactions aux clics ----------
+  $('btn-ajouter').addEventListener('click', viderFormulaire);
+  $('btn-ecrire').addEventListener('click', () => { viderFormulaire(); afficherAjout('ecrire'); });
+  $('btn-importer').addEventListener('click', () => { viderFormulaire(); afficherAjout('importer'); });
+  $('btn-recuperer').addEventListener('click', recupererRecette);
+  $('btn-enregistrer').addEventListener('click', enregistrer);
+  $('btn-sans-photo').addEventListener('click', () => { brouillonPhoto = null; dessinerApercu(); });
+
+  $('btn-galerie').addEventListener('click', () => $('f-galerie').click());
+  $('btn-camera').addEventListener('click', () => $('f-camera').click());
+  ['f-galerie', 'f-camera'].forEach((id) => $(id).addEventListener('change', (e) => {
+    const fichier = e.target.files[0];
+    e.target.value = ''; // permet de rechoisir la même image
+    if (!fichier) return;
+    lireFichier(fichier)
+      .then((photo) => { if (photo) { brouillonPhoto = photo; dessinerApercu(); } })
+      .catch((erreur) => message('message-ajout', erreur.message));
+  }));
+  $('btn-recadrer').addEventListener('click', () => {
+    if (!brouillonPhoto) return;
+    recadrer(brouillonPhoto.src)
+      .then((photo) => { if (photo) { brouillonPhoto = photo; dessinerApercu(); } })
+      .catch((erreur) => message('message-ajout', erreur.message));
+  });
+
+  $('g-photo').addEventListener('click', () => { fermerGestion(); $('f-remplacer').click(); });
+  $('f-remplacer').addEventListener('change', (e) => {
+    const fichier = e.target.files[0];
+    e.target.value = '';
+    if (fichier) lireFichier(fichier).then(envoyerPhoto).catch((erreur) => alert(erreur.message));
+  });
+  $('g-recadrer').addEventListener('click', () => {
+    fermerGestion();
+    const actuelle = photos.get(clePhoto(recetteCourante));
+    if (!actuelle || actuelle.etat !== 'ok') return alert('La photo n’est pas encore chargée.');
+    recadrer(actuelle.src).then(envoyerPhoto).catch((erreur) => alert(erreur.message));
+  });
+</script>

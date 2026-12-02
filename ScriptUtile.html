@@ -1,0 +1,184 @@
+<script>
+  // ---------- Utile : conversions de mesures, température du four ----------
+
+  // [clé, nom complet, nom court, genre (v = volume, p = poids), valeur en ml ou en g]
+  const GROUPES_UNITES = [
+    ['Volumes', [
+      ['ml', 'millilitre (ml)', 'ml', 'v', 1],
+      ['cl', 'centilitre (cl)', 'cl', 'v', 10],
+      ['dl', 'décilitre (dl)', 'dl', 'v', 100],
+      ['l', 'litre (l)', 'l', 'v', 1000],
+      ['cac', 'cuillère à café (tsp)', 'c. à café', 'v', 5],
+      ['cas', 'cuillère à soupe (tbsp)', 'c. à soupe', 'v', 15],
+      ['cup', 'tasse (cup)', 'tasse(s)', 'v', 240],
+      ['floz', 'once liquide (fl oz)', 'fl oz', 'v', 29.5735]
+    ]],
+    ['Poids', [
+      ['g', 'gramme (g)', 'g', 'p', 1],
+      ['kg', 'kilogramme (kg)', 'kg', 'p', 1000],
+      ['oz', 'once (oz)', 'oz', 'p', 28.3495],
+      ['lb', 'livre (lb)', 'lb', 'p', 453.592]
+    ]]
+  ];
+  const UNITE = {};
+  GROUPES_UNITES.forEach(([, liste]) => liste.forEach(([cle, nom, court, genre, facteur]) => {
+    UNITE[cle] = { court: court, genre: genre, facteur: facteur };
+  }));
+
+  // Grammes pour 1 tasse (240 ml) : sert à passer d'un volume à un poids.
+  const INGREDIENTS = [
+    ['Farine', 125], ['Sucre', 200], ['Sucre glace', 120], ['Cassonade', 215], ['Beurre', 227],
+    ['Miel', 340], ['Lait / eau', 240], ['Huile', 218], ['Crème liquide', 240], ['Cacao en poudre', 90],
+    ['Maïzena', 120], ['Poudre d’amandes', 96], ['Riz cru', 190], ['Flocons d’avoine', 90],
+    ['Pépites de chocolat', 170]
+  ];
+
+  const THERMOSTATS = [
+    [1, 30, 'très doux'], [2, 60, 'très doux'], [3, 90, 'doux'], [4, 120, 'doux'], [5, 150, 'moyen'],
+    [6, 180, 'moyen'], [7, 210, 'chaud'], [8, 240, 'chaud'], [9, 270, 'très chaud'], [10, 300, 'très chaud']
+  ];
+
+  const EQUIVALENCES = [
+    '1 cuillère à café (tsp) = 5 ml',
+    '1 cuillère à soupe (tbsp) = 15 ml = 3 cuillères à café',
+    '1 tasse (cup) = 240 ml = 16 cuillères à soupe',
+    '1/2 tasse = 120 ml = 8 cuillères à soupe',
+    '1/4 tasse = 60 ml = 4 cuillères à soupe',
+    '1 once liquide (fl oz) ≈ 30 ml',
+    '1 once (oz) ≈ 28 g',
+    '1 livre (lb) ≈ 454 g = 16 oz',
+    '1 stick de beurre = 113 g = 1/2 tasse = 8 cuillères à soupe',
+    '1 œuf moyen ≈ 50 g (blanc ≈ 30 g, jaune ≈ 20 g)'
+  ];
+
+  // Accepte 2, 1,5, 1.5, 1/2 et 1 1/2.
+  function lireNombre(texte) {
+    const t = String(texte).trim().replace(',', '.');
+    let m = t.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+    if (m) return Number(m[1]) + Number(m[2]) / Number(m[3]);
+    m = t.match(/^(\d+)\/(\d+)$/);
+    if (m) return Number(m[1]) / Number(m[2]);
+    return t === '' ? NaN : Number(t);
+  }
+
+  const formater = (x) => x.toLocaleString('fr-FR', { maximumFractionDigits: x < 1 ? 3 : x < 100 ? 2 : 1 });
+
+  // ---------- Convertisseur de mesures ----------
+  function remplirUnites(select, defaut) {
+    GROUPES_UNITES.forEach(([groupe, liste]) => {
+      const optgroup = creer('optgroup');
+      optgroup.label = groupe;
+      liste.forEach(([cle, nom]) => {
+        const option = creer('option', '', nom);
+        option.value = cle;
+        optgroup.append(option);
+      });
+      select.append(optgroup);
+    });
+    select.value = defaut;
+  }
+
+  function majConversion() {
+    const valeur = lireNombre($('u-valeur').value);
+    const de = UNITE[$('u-de').value];
+    const vers = UNITE[$('u-vers').value];
+    $('u-note').textContent = '';
+    if (!(valeur >= 0)) {
+      $('u-resultat').textContent = 'Entrer un nombre (ex. 2, 1,5 ou 1/2).';
+      return;
+    }
+    const base = valeur * de.facteur;
+    let resultat;
+    if (de.genre === vers.genre) {
+      resultat = base / vers.facteur;
+    } else {
+      const option = $('u-ingredient').selectedOptions[0];
+      const parMl = Number(option.value) / 240; // grammes par ml
+      resultat = (de.genre === 'v' ? base * parMl : base / parMl) / vers.facteur;
+      $('u-note').textContent = 'Valeur approximative pour : ' + option.textContent + ' (1 tasse ≈ ' + option.value + ' g).';
+    }
+    $('u-resultat').textContent = formater(valeur) + ' ' + de.court + ' = ' + formater(resultat) + ' ' + vers.court;
+  }
+
+  // ---------- Température du four ----------
+  const enFahrenheit = (c) => Math.round(c * 9 / 5 + 32);
+
+  function majFour() {
+    const v = lireNombre($('f4-valeur').value);
+    const unite = $('f4-unite').value;
+    if (!isFinite(v)) {
+      $('f4-resultat').textContent = 'Entrer un nombre.';
+      return;
+    }
+    const c = unite === 'c' ? v : unite === 'f' ? (v - 32) * 5 / 9 : v * 30;
+    const th = Math.round(c / 30);
+    $('f4-resultat').textContent = Math.round(c) + ' °C · ' + enFahrenheit(c) + ' °F · thermostat ' +
+      (th >= 1 && th <= 10 ? (unite === 'th' ? th : '≈ ' + th) : '(hors échelle)');
+  }
+
+  function dessinerTableFour() {
+    const table = creer('table');
+    const tete = creer('tr');
+    ['Thermostat', '°C', '°F', 'Chaleur'].forEach((t) => tete.append(creer('th', '', t)));
+    table.append(tete);
+    THERMOSTATS.forEach(([th, c, nom]) => {
+      const ligne = creer('tr');
+      [th, c, enFahrenheit(c), nom].forEach((v) => ligne.append(creer('td', '', String(v))));
+      table.append(ligne);
+    });
+    $('f4-table').replaceChildren(table);
+  }
+
+  // ---------- Utile : Le calibre des huîtres ----------
+  const CALIBRE_HUITRES = [
+    '<strong>Huîtres creuses (poids par huître)</strong>',
+    'n°5 : 30 à 45 g',
+    'n°4 : 46 à 65 g',
+    'n°3 : 66 à 85 g',
+    'n°2 : 86 à 110 g',
+    'n°1 : 111 à 150 g',
+    'n°0 : plus de 151 g',
+    '',
+    'Plus le numéro est élevé, plus l’huître est petite.',
+    '',
+    '<strong>Huîtres plates (poids de 100 huîtres)</strong>',
+    '000 : 10 à 12 kg',
+    '00 : 9 à 10 kg',
+    '0 : 8 kg',
+    '1 : 7 kg',
+    '2 : 6 kg',
+    '3 : 5 kg',
+    '4 : 4 kg',
+    '5 : 3 kg',
+    '6 : 2 kg',
+    '',
+    '<strong>Indice de remplissage (huîtres creuses)</strong>',
+    'Fines : indice de 6,5 à 10,5 (moins charnues)',
+    'Spéciales : indice supérieur à 10,5 (plus charnues)',
+    'Pousse en claire : affinage en claire, appellation régionale.'
+  ];
+  // ---------- Mise en route ----------
+  remplirUnites($('u-de'), 'cup');
+  remplirUnites($('u-vers'), 'g');
+  INGREDIENTS.forEach(([nom, grammes]) => {
+    const option = creer('option', '', nom);
+    option.value = String(grammes);
+    $('u-ingredient').append(option);
+  });
+  $('u-equiv').replaceChildren(...EQUIVALENCES.map((t) => creer('li', '', t)));
+  dessinerTableFour();
+  majConversion();
+  majFour();
+
+  ['u-valeur', 'u-de', 'u-vers', 'u-ingredient'].forEach((id) => {
+    $(id).addEventListener('input', majConversion);
+    $(id).addEventListener('change', majConversion);
+  });
+  ['f4-valeur', 'f4-unite'].forEach((id) => {
+    $(id).addEventListener('input', majFour);
+    $(id).addEventListener('change', majFour);
+  });
+  $('btn-utile').addEventListener('click', () => afficherEcran('utile'));
+
+
+</script>

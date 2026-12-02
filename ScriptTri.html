@@ -1,0 +1,147 @@
+<style>
+  .barre-tri { display: flex; justify-content: flex-end; margin: -4px 0 16px; }
+  .barre-tri label { flex-direction: row; align-items: center; gap: 10px; margin: 0; max-width: 100%; font-weight: 500; }
+  .barre-tri select { min-width: 0; min-height: 44px; padding: 8px 14px; border: 1px solid var(--ligne); border-radius: 22px; background: var(--carte); font-weight: 400; }
+  @media (max-width: 760px) { .barre-tri { justify-content: center; } }
+</style>
+
+<script>
+  // ---------- Trier les recettes (rubriques, favoris, recherche) ----------
+  // Ce fichier est inclus EN DERNIER. « Dernières recettes consultées » n'est pas concernée.
+
+  const CLE_TRI = 'triRecettes';
+
+  const parNomAZ = (a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true, sensitivity: 'base' });
+
+  // Dates au format « 2026-11-29T… » : elles se comparent comme du texte.
+  const comparerDates = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  // Une recette sans date d'ajout vient d'être créée dans l'appli : c'est la plus récente.
+  const dateAjout = (r) => r.ajout || '9999';
+  // « modifiee » (connue après ouverture ou changement) est plus à jour que « modif » (liste).
+  const dateModif = (r) => r.modifiee || r.modif || dateAjout(r);
+  const rangConsultation = (r) => {
+    const i = historique.indexOf(r.id);
+    return i === -1 ? 1e9 : i;
+  };
+
+  // [clé, texte du menu, comparaison]. À égalité, on classe de A à Z.
+  const TRIS = [
+    ['consultees', 'Consultées récemment', (a, b) => rangConsultation(a) - rangConsultation(b)],
+    ['az', 'Nom : A → Z', parNomAZ],
+    ['za', 'Nom : Z → A', (a, b) => parNomAZ(b, a)],
+    ['ajout-recent', 'Ajout : plus récentes d’abord', (a, b) => comparerDates(dateAjout(b), dateAjout(a))],
+    ['ajout-ancien', 'Ajout : plus anciennes d’abord', (a, b) => comparerDates(dateAjout(a), dateAjout(b))],
+    ['modif', 'Modifiées récemment', (a, b) => comparerDates(dateModif(b), dateModif(a))]
+  ];
+
+  // Le choix est gardé sur l'appareil.
+  let triChoisi = 'consultees';
+  try {
+    const garde = localStorage.getItem(CLE_TRI);
+    if (TRIS.some(([cle]) => cle === garde)) triChoisi = garde;
+  } catch (e) {
+    console.warn('Tri non relu : ' + e.message);
+  }
+
+  function trier(liste) {
+    const comparer = TRIS.find(([cle]) => cle === triChoisi)[2];
+    return [...liste].sort((a, b) => comparer(a, b) || parNomAZ(a, b));
+  }
+
+// ---------- Recherche approximative ----------
+  // Texte comparable : sans accents ni majuscules ; tirets et apostrophes deviennent des espaces.
+  const normaliserRecherche = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+
+  // Nombre de fautes entre le mot tapé et le DÉBUT d'un mot du nom (pour trouver aussi en cours de frappe).
+  // Une faute = une lettre oubliée, ajoutée, remplacée, ou deux lettres voisines inversées.
+  function fautesDeFrappe(tape, mot) {
+    let avant = null;
+    let ligne = Array.from({ length: mot.length + 1 }, (x, j) => j);
+    for (let i = 1; i <= tape.length; i++) {
+      const suivante = [i];
+      for (let j = 1; j <= mot.length; j++) {
+        let cout = Math.min(ligne[j] + 1, suivante[j - 1] + 1, ligne[j - 1] + (tape[i - 1] === mot[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && tape[i - 1] === mot[j - 2] && tape[i - 2] === mot[j - 1]) cout = Math.min(cout, avant[j - 2] + 1);
+        suivante.push(cout);
+      }
+      avant = ligne;
+      ligne = suivante;
+    }
+    return Math.min(...ligne);
+  }
+
+  // null : le nom ne correspond pas. Sinon, le nombre de fautes (0 = résultat exact).
+  function scoreRecherche(nom, motsTapes) {
+    const texte = normaliserRecherche(nom);
+    const motsNom = texte.split(' ');
+    let total = 0;
+    for (const tape of motsTapes) {
+      if (texte.includes(tape)) continue;
+      // Mots courts : aucune faute ; de 4 à 7 lettres : 1 ; à partir de 8 lettres : 2.
+      const permises = tape.length < 4 ? 0 : tape.length < 8 ? 1 : 2;
+      if (!permises) return null;
+      const fautes = Math.min(...motsNom.map((mot) => fautesDeFrappe(tape, mot)));
+      if (fautes > permises) return null;
+      total += fautes;
+    }
+    return total;
+  }
+
+  // Les résultats exacts d'abord, puis les approchants. À égalité, le tri choisi est conservé.
+  function rechercherRecettes(liste, motsTapes) {
+    return trier(liste)
+      .map((recette) => ({ recette: recette, score: scoreRecherche(recette.nom, motsTapes) }))
+      .filter((r) => r.score !== null)
+      .sort((a, b) => a.score - b.score)
+      .slice(0, 60)
+      .map((r) => r.recette);
+  }
+
+  // Remplace la fonction de Script.html : on trie AVANT de limiter le nombre de résultats.
+  recettesAffichees = function () {
+    const mots = normaliserRecherche($('recherche').value).split(' ').filter(Boolean);
+    if (mots.length) return rechercherRecettes(ouvertes, mots);
+    if (selection === 'Toutes') return ouvertes.slice(0, 12);
+    if (selection === 'Favoris') return trier(ouvertes.filter((r) => r.favori));
+    return trier(ouvertes.filter((r) => r.rubriques.includes(selection)));
+  };
+
+  // ---------- Le menu « Trier par », juste au-dessus des cartes ----------
+  const barreTri = creer('div', 'barre-tri');
+  const etiquetteTri = creer('label', '', 'Trier par');
+  const menuTri = creer('select');
+  TRIS.forEach(([cle, nom]) => {
+    const option = creer('option', '', nom);
+    option.value = cle;
+    menuTri.append(option);
+  });
+  menuTri.value = triChoisi;
+  etiquetteTri.append(menuTri);
+  barreTri.append(etiquetteTri);
+  $('cartes').before(barreTri);
+
+  // Le menu est caché sur « Dernières recettes consultées ».
+  function afficherBarreTri() {
+    barreTri.hidden = selection === 'Toutes' && !$('recherche').value.trim();
+  }
+
+  const dessinerCartesSansTri = dessinerCartes;
+  dessinerCartes = function () {
+    dessinerCartesSansTri();
+    afficherBarreTri();
+  };
+
+  menuTri.addEventListener('change', () => {
+    triChoisi = menuTri.value;
+    try {
+      localStorage.setItem(CLE_TRI, triChoisi);
+    } catch (e) {
+      console.warn('Tri non gardé : ' + e.message);
+    }
+    dessinerCartes();
+  });
+
+  afficherBarreTri();
+</script>
