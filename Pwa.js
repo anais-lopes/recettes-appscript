@@ -174,7 +174,8 @@ function doPost(e) {
       supprimer: () => { supprimerRecette(pwaId_(demande.id)); return {}; },
       ajouter: () => enregistrerRecette(pwaDonneesAjout_(demande.donnees)),
       importer: () => importerRecette(String(demande.url || '')),
-      lirephoto: () => importerDepuisPhoto(String(demande.src || ''))
+      lirephoto: () => importerDepuisPhoto(String(demande.src || '')),
+      favori: () => ({ avertissement: definirFavori(pwaId_(demande.id), demande.valeur === true) })
     };
     if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) throw new Error('Demande inconnue.');
     if (ROLES_PWA[acces.role].indexOf(demande.action) === -1) {
