@@ -10,13 +10,13 @@ const PWA_BUDGET_MS = 40000;         // durée maximale d'un lot de textes
 const PWA_LOT_MAX = 25;
 
 // À REMPLIR UNE FOIS : sert à fabriquer les liens d'activation.
-const URL_PWA = ' https://anais-lopes.github.io/recettes-pwa/';
+const URL_PWA = 'https://anais-lopes.github.io/recettes-pwa/';
 const URL_SOURCE = 'https://script.google.com/macros/s/AKfycbzB5pyVJP-tfe4X7EpJu98Wpl6VF47Dp0ENhULwnwU8E63vvcHTqalgl3M3plHOVj_UuQ/exec'; 
 
 // Actions autorisées par rôle.
 const ROLES_PWA = {
-  lecture: ['liste', 'textes', 'photo', 'images'],
-  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'ajouter', 'importer', 'lirephoto', 'favori']
+  lecture: ['liste', 'textes', 'photo', 'images', 'suggerer'],
+  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'suggerer']
 };
 
 // Qui fait la demande en cours (lu par le journal des modifications).
@@ -92,8 +92,8 @@ function pwaNoterUsage_(acces) {
 // Modifie NOM et ROLE, lance, puis lis le lien dans le journal d'exécution.
 // Le lien n'est affiché qu'une fois : envoie-le par message privé.
 function creerAcces() {
-  const NOM = 'Test';
-  const ROLE = 'lecture';   // 'lecture' ou 'ecriture'
+  const NOM = 'Anais';
+  const ROLE = 'ecriture';   // 'lecture' ou 'ecriture'
 
   if (!NOM.trim()) throw new Error('Écris un nom.');
   if (!ROLES_PWA[ROLE]) throw new Error('Le rôle doit être « lecture » ou « ecriture ».');
@@ -122,7 +122,7 @@ function listerAcces() {
 }
 
 function revoquerAcces() {
-  const NOM = 'Test';
+  const NOM = 'Anais';
   pwaAvecVerrou_(() => {
     const acces = pwaLireAcces_();
     const cles = Object.keys(acces).filter((k) => acces[k].nom.toLowerCase() === NOM.trim().toLowerCase());
@@ -175,7 +175,8 @@ function doPost(e) {
       ajouter: () => enregistrerRecette(pwaDonneesAjout_(demande.donnees)),
       importer: () => importerRecette(String(demande.url || '')),
       lirephoto: () => importerDepuisPhoto(String(demande.src || '')),
-      favori: () => ({ avertissement: definirFavori(pwaId_(demande.id), demande.valeur === true) })
+      favori: () => ({ avertissement: definirFavori(pwaId_(demande.id), demande.valeur === true) }),
+      suggerer: () => pwaSuggestion_(demande.message, acces)
     };
     if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) throw new Error('Demande inconnue.');
     if (ROLES_PWA[acces.role].indexOf(demande.action) === -1) {
@@ -363,5 +364,46 @@ function testerPwa() {
   Logger.log(liste.recettes.length + ' recettes, ' + liste.rubriques.length + ' rubriques');
   const lot = pwaTextes_(liste.recettes.slice(0, 3).map((r) => r.id));
   Logger.log(Object.keys(lot.recettes).length + ' textes lus, ' + Object.keys(lot.erreurs).length + ' erreur(s)');
+}
+
+// ---------- Suggestions envoyées par e-mail ----------
+const PWA_SUGGESTION_MAX = 2000;   // caractères
+const PWA_SUGGESTION_PAUSE = 300;  // secondes entre deux envois d'une même personne
+
+function pwaSuggestion_(texte, acces) {
+  const message = String(texte || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+  if (!message) throw new Error('Écris d’abord ton message.');
+  if (message.length > PWA_SUGGESTION_MAX) throw new Error('Message trop long (' + PWA_SUGGESTION_MAX + ' caractères au maximum).');
+  const destinataire = PropertiesService.getScriptProperties().getProperty('SUGGESTIONS_EMAIL');
+  if (!destinataire) throw new Error('La réception des suggestions n’est pas configurée.');
+
+  // Un envoi toutes les 5 minutes par personne.
+  const cache = CacheService.getScriptCache();
+  const cle = 'SUGG_' + (acces.cle || 'ancien');
+  if (cache.get(cle)) throw new Error('Un message vient d’être envoyé. Réessaie dans quelques minutes.');
+
+  const date = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm');
+  MailApp.sendEmail({
+    to: destinataire,
+    subject: '[Mes recettes] Suggestion de ' + String(acces.nom).replace(/[\r\n]+/g, ' '),
+    body: message + '\n\n—\nEnvoyé par ' + acces.nom + ' le ' + date,
+    name: 'Mes recettes'
+  });
+  cache.put(cle, '1', PWA_SUGGESTION_PAUSE);
+  return {};
+}
+
+// À LANCER UNE FOIS depuis l'éditeur : écris l'adresse qui doit recevoir les suggestions.
+// Un e-mail de test est envoyé, ce qui déclenche aussi la demande d'autorisation.
+function definirAdresseSuggestions() {
+  const ADRESSE = '326anais@gmail.com';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ADRESSE)) throw new Error('Adresse invalide.');
+  PropertiesService.getScriptProperties().setProperty('SUGGESTIONS_EMAIL', ADRESSE);
+  MailApp.sendEmail({
+    to: ADRESSE,
+    subject: '[Mes recettes] Test de réception',
+    body: 'Si tu lis ce message, les suggestions arriveront bien ici.'
+  });
+  Logger.log('Adresse enregistrée : ' + ADRESSE);
 }
 
