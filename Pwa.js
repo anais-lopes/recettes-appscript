@@ -16,7 +16,7 @@ const URL_SOURCE = 'https://script.google.com/macros/s/AKfycbzB5pyVJP-tfe4X7EpJu
 // Actions autorisées par rôle.
 const ROLES_PWA = {
   lecture: ['liste', 'textes', 'photo', 'images', 'suggerer'],
-  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'suggerer']
+  ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer', 'suggerer', 'favori']
 };
 
 // Qui fait la demande en cours (lu par le journal des modifications).
@@ -92,7 +92,7 @@ function pwaNoterUsage_(acces) {
 // Modifie NOM et ROLE, lance, puis lis le lien dans le journal d'exécution.
 // Le lien n'est affiché qu'une fois : envoie-le par message privé.
 function creerAcces() {
-  const NOM = 'Anais';
+  const NOM = 'Fadoule';
   const ROLE = 'ecriture';   // 'lecture' ou 'ecriture'
 
   if (!NOM.trim()) throw new Error('Écris un nom.');
@@ -162,7 +162,7 @@ function doPost(e) {
     }
     const demande = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const acces = pwaIdentifier_(demande.jeton);
-    if (!acces) return pwaReponse_({ ok: false, code: 'jeton', erreur: 'Accès refusé ou révoqué.' });
+    if (!acces)       return pwaReponse_({ ok: false, code: 'droit', erreur: 'Accès « ' + acces.nom + ' » (rôle ' + acces.role + ') : action « ' + demande.action + ' » non autorisée.' });
 
     const actions = {
       liste: () => pwaListe_(),
@@ -178,7 +178,9 @@ function doPost(e) {
       favori: () => ({ avertissement: definirFavori(pwaId_(demande.id), demande.valeur === true) }),
       suggerer: () => pwaSuggestion_(demande.message, acces)
     };
-    if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) throw new Error('Demande inconnue.');
+    if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) {
+      throw new Error('Demande inconnue : « ' + demande.action + ' » (connues : ' + Object.keys(actions).join(', ') + ')');
+    }
     if (ROLES_PWA[acces.role].indexOf(demande.action) === -1) {
       return pwaReponse_({ ok: false, code: 'droit', erreur: 'Ton accès est en lecture seule.' });
     }
