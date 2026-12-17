@@ -16,6 +16,20 @@ function avecVerrou_(action) {
   }
 }
 
+// Relance une opération Google si l'erreur est passagère (500, 502, 503, 504…).
+function avecReessais_(action, essais) {
+  essais = essais || 4;
+  for (let i = 1; ; i++) {
+    try {
+      return action();
+    } catch (e) {
+      const passagere = /\b(500|502|503|504)\b|Server Error|Backend Error|rate limit/i.test(String(e.message));
+      if (!passagere || i >= essais) throw e;
+      Utilities.sleep(i * 1500);
+    }
+  }
+}
+
 // Le fichier d'une recette et ses raccourcis, rangés dans les dossiers de l'application.
 function elementsDeRecette_(dossiers, id) {
   return elementsDesDossiers_(Object.keys(dossiers.parId)).filter((f) =>
@@ -122,6 +136,43 @@ function appliquerRubriques_(dossiers, id, voulues) {
     if (!voulues.includes(r) || places.has(r)) DriveApp.getFileById(f.id).setTrashed(true);
   });
   return voulues;
+}
+
+// ---------- Renommer une rubrique (= renommer son dossier Drive) ----------
+function renommerRubrique(ancien, nouveau) {
+  return avecVerrou_(() => {
+    ancien = String(ancien || '');
+    nouveau = String(nouveau || '').replace(/[\u0000-\u001f\\/]+/g, '-').trim().slice(0, 100);
+    if (!nouveau) throw new Error('Le nom est obligatoire.');
+    if (/^z/.test(nouveau)) throw new Error('Le nom ne peut pas commencer par « z » (ces dossiers sont masqués).');
+    const sansAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    if (sansAccent(nouveau) === 'a tester') throw new Error('Ce nom est réservé.');
+
+    const dossiers = lireDossiers_();
+    if (!dossiers.parNom.hasOwnProperty(ancien)) throw new Error('Rubrique introuvable. Recharge la page.');
+    if (ancien === AUTRE || sansAccent(ancien) === 'a tester' || sansAccent(ancien) === DOSSIER_Z_INCLUS) {
+      throw new Error('Cette rubrique ne peut pas être renommée.');
+    }
+    if (nouveau === ancien) return { rubrique: ancien };
+    if (Object.keys(dossiers.parNom).some((r) => r.toLowerCase() === nouveau.toLowerCase())) {
+      throw new Error('Une rubrique porte déjà ce nom.');
+    }
+
+    // Seuls les dossiers placés directement sous le dossier principal sont renommés.
+    const racine = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('DOSSIER_ID'));
+    const enfants = racine.getFolders();
+    let renommes = 0;
+    while (enfants.hasNext()) {
+      const d = enfants.next();
+      if (d.getName() === ancien && dossiers.parNom[ancien].includes(d.getId())) {
+        d.setName(nouveau);
+        renommes++;
+      }
+    }
+    if (!renommes) throw new Error('Dossier introuvable dans Drive.');
+    CacheService.getScriptCache().remove('PWA_N');
+    return { rubrique: nouveau };
+  });
 }
 
 // ---------- Suppression ----------
@@ -307,10 +358,11 @@ function preparerModification(id) {
   verifierRecette_(lireDossiers_(), id);
   const doc = ouvrirDocx_(DriveApp.getFileById(id)).doc;
   const lignes = paragraphes_(doc).map((p) => p.texte);
-  // « empreinte » sert à vérifier que le fichier n'a pas changé entre-temps.
+  // « empreinte » sert à vérifier que le TEXTE n'a pas changé entre-temps.
+  // Elle ne porte que sur le texte : ajouter ou retirer le smiley ne la modifie pas.
   return {
     texte: lignes.join('\n'),
-    empreinte: empreinte_(Utilities.newBlob(doc).getBytes()),
+    empreinte: empreinte_(Utilities.newBlob(lignes.join('\n')).getBytes()),
     note: lireNote_(id)
   };
 }
@@ -335,7 +387,9 @@ function modifierRecette(donnees) {
 
     const fichier = DriveApp.getFileById(id);
     const ouvert = ouvrirDocx_(fichier);
-    if (empreinte_(Utilities.newBlob(ouvert.doc).getBytes()) !== donnees.empreinte) {
+    // Contrôle sur le texte seulement (pas sur tout le XML).
+    const textesActuels = paragraphes_(ouvert.doc).map((p) => p.texte);
+    if (empreinte_(Utilities.newBlob(textesActuels.join('\n')).getBytes()) !== donnees.empreinte) {
       throw new Error('Le fichier a changé depuis l’ouverture. Copie tes changements, annule, puis recommence.');
     }
 
@@ -345,14 +399,15 @@ function modifierRecette(donnees) {
     // Si la première ligne était le titre, elle suit le nouveau nom.
     if (renommee && lignes[0].toLowerCase() === ancienNom.toLowerCase()) lignes[0] = nom;
 
-    const anciennes = paragraphes_(ouvert.doc).map((p) => p.texte); // pour le journal
+    const anciennes = textesActuels; // pour le journal
     const doc = modifierTexte_(ouvert.doc, lignes);
     if (doc !== ouvert.doc) {
       sauvegarderCopie_(fichier);
       const parties = ouvert.parties.map((p) => p.getName() === 'word/document.xml'
         ? Utilities.newBlob('', 'application/xml', p.getName()).setDataFromString(doc, 'UTF-8')
         : p);
-      Drive.Files.update({}, id, Utilities.zip(parties, fichier.getName()).setContentType(TYPE_DOCX));
+      const blob = Utilities.zip(parties, fichier.getName()).setContentType(TYPE_DOCX);
+      avecReessais_(() => Drive.Files.update({}, id, blob));
     }
     if (renommee) {
       elements.concat(elements.some((f) => f.id === id) ? [] : [{ id: id }])
