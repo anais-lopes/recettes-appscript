@@ -177,7 +177,7 @@ function changerPhoto(id, envoi) {
     const blob = Utilities.zip(nouveau, fichier.getName()).setContentType(TYPE_DOCX);
     sauvegarderCopie_(fichier);
     // Même fichier, même identifiant : favoris et raccourcis restent valables.
-    Drive.Files.update({}, id, blob);
+    avecReessais_(() => Drive.Files.update({}, id, blob));
     noterModification_(id, [['i', 'Photo', 'remplacée', '']]);
     return String(Date.now());
   } finally {
