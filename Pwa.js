@@ -15,9 +15,9 @@ const URL_SOURCE = 'https://script.google.com/macros/s/AKfycbzB5pyVJP-tfe4X7EpJu
 
 // Actions autorisées par rôle.
 const ROLES_PWA = {
-  lecture: ['liste', 'textes', 'photo', 'images', 'suggerer'],
+  lecture: ['liste', 'textes', 'photo', 'images', 'preparer','suggerer'],
   ecriture: ['liste', 'textes', 'photo', 'images', 'preparer', 'modifier', 'supprimer',
-             'favori', 'ajouter', 'importer', 'lirephoto', 'changerphoto', 'suggerer']
+             'favori', 'ajouter', 'importer', 'lirephoto', 'changerphoto', 'suggerer', 'renommerrubrique']
 };
 
 
@@ -180,7 +180,8 @@ function doPost(e) {
       importer: () => importerRecette(String(demande.url || '')),
       lirephoto: () => importerDepuisPhoto(String(demande.src || '')),
       changerphoto: () => pwaChangerPhoto_(demande.id, demande.photo),
-      suggerer: () => pwaSuggestion_(demande.message, acces.nom)
+      suggerer: () => pwaSuggestion_(demande.message, acces.nom),
+      renommerrubrique: () => renommerRubrique(String(demande.ancien || ''), String(demande.nouveau || ''))
     };
     if (!Object.prototype.hasOwnProperty.call(actions, demande.action)) throw new Error('Demande inconnue.');
     if (ROLES_PWA[acces.role].indexOf(demande.action) === -1) {
